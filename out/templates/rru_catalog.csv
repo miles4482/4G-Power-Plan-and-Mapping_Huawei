@@ -1,0 +1,3 @@
+rru_model,rated_power_w,rating_basis,ports,gl_capable,notes
+RRU5508,40,PER_PORT,2,YES,example 2x40W GL RRU
+RRU5900,40,PER_PORT,4,YES,example 4x40W

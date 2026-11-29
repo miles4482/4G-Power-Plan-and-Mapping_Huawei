@@ -1,0 +1,3 @@
+enb,local_cell_id,rru_id,rru_model,port_ids,tech
+SITE01,11,RRU-S1-A,RRU5508,0|1,LTE
+SITE01,GSM1,RRU-S1-A,RRU5508,0|1,GSM
