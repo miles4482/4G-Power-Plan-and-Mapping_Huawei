@@ -26,7 +26,7 @@ from xlsxwriter.utility import xl_col_to_name
 ROOT = Path(__file__).resolve().parents[1]
 
 # Always ship a versioned workbook name. Bump WORKBOOK_VERSION on every release.
-WORKBOOK_VERSION = "1.2.0"
+WORKBOOK_VERSION = "1.3.0"
 WORKBOOK_DATE = date.today().isoformat()
 OUT = ROOT / f"Huawei_LTE_Power_Mapping_v{WORKBOOK_VERSION}.xlsx"
 OUT_LATEST = ROOT / "Huawei_LTE_Power_Mapping.xlsx"
@@ -38,8 +38,14 @@ LTE_W_PER_PA_TYPICAL = 20
 
 CHANGELOG = [
     (
-        "1.2.0",
+        "1.3.0",
         WORKBOOK_DATE,
+        "GL_Adjust: only GSM Power is the user input. Current LTE Tx is calculated from already-given "
+        "BW / Tx / Pa / Pb / RS; new LTE = current − GSM. Tx mode kept.",
+    ),
+    (
+        "1.2.0",
+        "2026-11-30",
         "Network practice: RRU 40 W/port, typical LTE 20 W/PA (2T=40 W). Dump-backed Cell_Power / "
         "GL_Adjust examples (typical + exceptional ~40 W/PA). Defaults and Guide updated.",
     ),
@@ -449,17 +455,17 @@ GUIDE = [
     ("kv", "Typical LTE power", "20 W per PA for one LTE cell. 2T → 2×20 = 40 W cell total. 4T → 4×20 = 80 W."),
     ("kv", "Exceptional cases", "Some dump cells use ~40 W/PA (full port). Examples are marked Exceptional in Cell_Power / GL_Adjust."),
     ("h", "Your target workflow (start here: GL_Adjust)"),
-    ("p", "LTE-only cell today (often 20 MHz) at its current Tx. You will enable GL and assign GSM TRX power taken from that LTE Tx budget. Tx mode stays the same."),
-    ("kv", "Input 1 — RRU Power (W)", "Current LTE cell Tx power (= what the cell uses today). Typical 2T = 40 W (2×20). Exceptional full-port 2T = 80 W (2×40)."),
-    ("kv", "Input 2 — GSM Power (W)", "Power you will assign to GSM after GL. This is carved out of current LTE Tx."),
-    ("kv", "Result", "New LTE power = RRU Power − GSM Power. Then RS / Pa / Pb are recalculated for the same BW and Tx mode."),
+    ("p", "LTE-only cell today. You enable GL and assign GSM TRX power. You only enter GSM Power; current LTE Tx is calculated from the cell’s already-given BW / Tx / Pa / Pb / RS. Tx mode stays the same."),
+    ("kv", "Only input — GSM Power (W)", "Power you will assign to GSM after GL."),
+    ("kv", "Already given", "Bandwidth, TxRxMode, CRS, Pa, Pb, ReferenceSignalPwr — used to calculate current LTE power."),
+    ("kv", "Result", "Current LTE (from params) − GSM Power = new LTE power. Then NEW RS / Pa / Pb for the same Tx mode."),
     ("h", "What this workbook answers"),
-    ("p", "1. LTE-only → GL: enter GSM Power + RRU Power → new LTE RS/Pa/Pb (GL_Adjust)."),
+    ("p", "1. LTE-only → GL: enter GSM Power only → new LTE RS/Pa/Pb (GL_Adjust)."),
     ("p", "2. How much PA power does an LTE cell use with its present ReferenceSignalPwr, Pa and Pb?  (Cell_Power)"),
     ("p", "3. For a given LTE power per PA port, which RS / Pa / Pb values can be configured?  (Power_Mapping, RS_Matrix)"),
     ("p", "4. Detailed per-port GSM TRX count budget (GL_TRX_Addition)."),
     ("h", "Sheets"),
-    ("kv", "GL_Adjust", "PRIMARY. LTE-only → GL. Critical inputs: GSM Power, RRU Power (current LTE Tx). Keeps Tx mode. Dump-backed examples."),
+    ("kv", "GL_Adjust", "PRIMARY. Only GSM Power is input. Current LTE from BW/Tx/Pa/Pb/RS. Keeps Tx mode. Dump-backed examples."),
     ("kv", "Cell_Power", "Forward calculation. First rows are real cells from your ConfigurationData dumps (typical 20 W/PA + exceptional ~40 W/PA)."),
     ("kv", "Power_Mapping", "Inverse calculation: enter LTE W per PA port (default 20), bandwidth and TX mode; get RS for every Pa/Pb."),
     ("kv", "RS_Matrix", "Ready table: RS power by PA power and bandwidth for the eight efficient Pa/Pb pairs."),
@@ -971,22 +977,22 @@ def gl_formula(key: str, c: dict, r: int) -> str:
 # GL_Adjust — primary sheet for LTE-only → GL (GSM power carved from RRU/LTE)
 # --------------------------------------------------------------------------- #
 GL_ADJUST_ROWS = 200
-# RRU Power = current LTE cell Tx (W). Typical 2T = 40 (2×20); exceptional full-port 2T = 80 (2×40).
+# Only GSM Power varies as the user input; BW/Tx/Pa/Pb/RS are already-given cell params.
 GL_ADJUST_EXAMPLES = [
-    # site, cell, lcid, bw, tx, crs, pa, pb, rs_now, rru_w(current Tx), gsm_w, margin
-    ("SYSDR98", "Typical 20W/PA L09→GL", 14, 5, "2T2R", 2, 0, 0, 182, 40, 10, 0),
-    ("SYSDR98", "Typical 20W/PA L09→GL (20W GSM)", 14, 5, "2T2R", 2, 0, 0, 182, 40, 20, 0),
-    ("SYSDRB5", "Typical 20W/PA L18 20MHz→GL", 15, 20, "2T2R", 2, -3, 1, 152, 40, 10, 0),
-    ("SYSDR98", "Typical 20W/PA L26 4T→GL", 71, 20, "4T4R", 4, -3, 1, 152, 80, 20, 0),
-    ("SRSBD02", "Exceptional 40W/PA L18→GL", 11, 20, "2T2R", 2, -3, 1, 182, 80, 20, 0),
-    ("SRSBD02", "Exceptional 40W/PA L18→GL (40W GSM)", 11, 20, "2T2R", 2, -3, 1, 182, 80, 40, 0),
-    ("KSKTD09", "Exceptional 40W/PA L09→GL", 13, 5, "2T2R", 2, 0, 0, 212, 80, 20, 0),
-    ("BMASG12", "Exceptional 40W/PA L21→GL", 21, 15, "2T2R", 2, -1.77, 1, 182, 80, 20, 0),
+    # site, cell, lcid, bw, tx, crs, pa, pb, rs_now, gsm_w, margin
+    ("SYSDR98", "Typical 20W/PA L09→GL", 14, 5, "2T2R", 2, 0, 0, 182, 10, 0),
+    ("SYSDR98", "Typical 20W/PA L09→GL (20W GSM)", 14, 5, "2T2R", 2, 0, 0, 182, 20, 0),
+    ("SYSDRB5", "Typical 20W/PA L18 20MHz→GL", 15, 20, "2T2R", 2, -3, 1, 152, 10, 0),
+    ("SYSDR98", "Typical 20W/PA L26 4T→GL", 71, 20, "4T4R", 4, -3, 1, 152, 20, 0),
+    ("SRSBD02", "Exceptional 40W/PA L18→GL", 11, 20, "2T2R", 2, -3, 1, 182, 20, 0),
+    ("SRSBD02", "Exceptional 40W/PA L18→GL (40W GSM)", 11, 20, "2T2R", 2, -3, 1, 182, 40, 0),
+    ("KSKTD09", "Exceptional 40W/PA L09→GL", 13, 5, "2T2R", 2, 0, 0, 212, 20, 0),
+    ("BMASG12", "Exceptional 40W/PA L21→GL", 21, 15, "2T2R", 2, -1.77, 1, 182, 20, 0),
 ]
 
 
 def sheet_gl_adjust(b: Book):
-    """Simple LTE-only → GL sheet. Critical inputs: GSM Power, RRU Power."""
+    """LTE-only → GL. Only GSM Power is the power input; current LTE is calculated from cell params."""
     ws = b.wb.add_worksheet("GL_Adjust")
     ws.set_tab_color("#C00000")
     ws.hide_gridlines(2)
@@ -1003,167 +1009,175 @@ def sheet_gl_adjust(b: Book):
     norm = b.cell(bg=C_NORM)
 
     widths = {
-        "A": 14, "B": 18, "C": 8, "D": 10, "E": 10, "F": 9, "G": 10, "H": 6, "I": 12,
-        "J": 14, "K": 12, "L": 9, "M": 12, "N": 12, "O": 12, "P": 12, "Q": 14, "R": 12,
-        "S": 14, "T": 10, "U": 12, "V": 16, "W": 8, "X": 12, "Y": 14, "Z": 12,
-        "AA": 36, "AB": 55, "AC": 90,
+        "A": 14, "B": 22, "C": 8, "D": 10, "E": 10, "F": 9, "G": 10, "H": 6, "I": 12,
+        "J": 12, "K": 9, "L": 12, "M": 12, "N": 12, "O": 10, "P": 12, "Q": 8, "R": 10,
+        "S": 6, "T": 12, "U": 10, "V": 12, "W": 14, "X": 10, "Y": 12, "Z": 10,
+        "AA": 12, "AB": 36, "AC": 55, "AD": 90,
     }
     for col, w in widths.items():
         ws.set_column(f"{col}:{col}", w)
 
     ws.merge_range(
         "A1:L1",
-        "GL_Adjust — LTE-only → GL: carve GSM from current LTE Tx, keep Tx mode",
+        "GL_Adjust — enter GSM Power only; LTE power is calculated, Tx mode kept",
         title,
     )
     ws.merge_range(
-        "A2:AC2",
-        "YOUR NETWORK: RRU rated 40 W/port; typical LTE 20 W/PA (2T cell Tx = 40 W). "
-        "Critical inputs: RRU Power = current LTE cell Tx (W), GSM Power (W). "
-        "New LTE = RRU − GSM − margin. Tx mode unchanged. Examples below are real dump cells.",
+        "A2:AD2",
+        "YOU ENTER: GSM Power (W). Current LTE Tx is calculated from Bandwidth / TxRxMode / Pa / Pb / RS "
+        "(already given). New LTE = Current LTE − GSM − margin. RRU rated 40 W/port (ref). "
+        "Typical LTE ≈ 20 W/PA. Dump examples below.",
         note,
     )
     ws.set_row(1, 36)
 
-    # Single-site quick panel (top) — easiest path for the user
-    # Default = typical 2T practice: 40 W cell Tx (2×20), carve 10 W GSM; 20 MHz Pa −3/Pb 1/RS 152
-    ws.merge_range("A4:B4", "QUICK CALC (one cell)", b.head("#C00000"))
-    ws.write("A5", "RRU Power (W) = current LTE cell Tx", lab)
-    ws.write_number("B5", 40, inp)
-    ws.write("C5", "← CRITICAL  (typical 2T=40; exceptional full-port 2T=80)", b.fmt(font_color="#C00000", bold=True))
-    ws.write("A6", "GSM Power (W) to assign", lab)
-    ws.write_number("B6", 10, inp)
-    ws.write("C6", "← CRITICAL", b.fmt(font_color="#C00000", bold=True))
-    ws.write("A7", "Margin (W)", lab)
-    ws.write_number("B7", 0, inp)
-    ws.write("A8", "Bandwidth (MHz)", lab)
-    ws.write_number("B8", 20, inp)
-    ws.write("A9", "TxRxMode (keep same)", lab)
-    ws.write_string("B9", "2T2R", inp)
-    ws.write("A10", "CRS ports", lab)
-    ws.write_number("B10", 2, inp)
-    ws.write("A11", "Current Pa (dB or CME)", lab)
-    ws.write_number("B11", -3, inp)
-    ws.write("A12", "Current Pb", lab)
-    ws.write_number("B12", 1, inp)
-    ws.write("A13", "Current RS (0.1 dBm)", lab)
-    ws.write_number("B13", 152, inp)
-    ws.write("A14", "Local Cell ID (for MML)", lab)
-    ws.write_number("B14", 15, inp)
-    ws.write("A15", "RRU rated W/port (ref)", lab)
-    ws.write_number("B15", RRU_PORT_W_DEFAULT, inp)
-    ws.write("C15", "hardware ceiling per PA (your network = 40)", b.fmt(font_color="#595959", italic=True))
+    # Quick panel — GSM Power is the only critical power input
+    # Default cell: SYSDRB5-like 20 MHz 2T Pa −3 / Pb 1 / RS 152 → ~20 W/PA
+    ws.merge_range("A4:B4", "QUICK CALC — only GSM Power", b.head("#C00000"))
+    ws.write("A5", "GSM Power (W) to assign", lab)
+    ws.write_number("B5", 10, inp)
+    ws.write("C5", "← ONLY POWER INPUT", b.fmt(font_color="#C00000", bold=True))
+    ws.write("A6", "Margin (W)", lab)
+    ws.write_number("B6", 0, inp)
+    ws.write("A7", "Bandwidth (MHz)", lab)
+    ws.write_number("B7", 20, inp)
+    ws.write("C7", "already given", b.fmt(font_color="#595959", italic=True))
+    ws.write("A8", "TxRxMode (keep same)", lab)
+    ws.write_string("B8", "2T2R", inp)
+    ws.write("A9", "CRS ports", lab)
+    ws.write_number("B9", 2, inp)
+    ws.write("A10", "Current Pa (dB or CME)", lab)
+    ws.write_number("B10", -3, inp)
+    ws.write("A11", "Current Pb", lab)
+    ws.write_number("B11", 1, inp)
+    ws.write("A12", "Current RS (0.1 dBm)", lab)
+    ws.write_number("B12", 152, inp)
+    ws.write("A13", "Local Cell ID (for MML)", lab)
+    ws.write_number("B13", 15, inp)
+    ws.write("A14", "RRU rated W/port (ref)", lab)
+    ws.write_number("B14", RRU_PORT_W_DEFAULT, norm)
+    ws.write("C14", "not an input — hardware ceiling", b.fmt(font_color="#595959", italic=True))
 
-    ws.merge_range("E4:G4", "RESULT", b.head("#548235"))
-    ws.write("E5", "New LTE total power (W)", lab)
-    b.f(ws, "F5", "=MAX(0,B5-B6-B7)", out)
-    ws.write("E6", "TX channels (same mode)", lab)
+    ws.merge_range("E4:G4", "CALCULATED LTE + RESULT", b.head("#548235"))
+    # Normalised cell params
+    ws.write("E5", "TX channels (same mode)", lab)
+    b.f(
+        ws, "F5",
+        '=IFERROR(VALUE(B8),IFERROR(VALUE(LEFT(B8,FIND("T",UPPER(B8))-1)),"Tx?"))',
+        norm,
+    )
+    ws.write("E6", "N_RB", lab)
     b.f(
         ws, "F6",
-        '=IFERROR(VALUE(B9),IFERROR(VALUE(LEFT(B9,FIND("T",UPPER(B9))-1)),"Tx?"))',
+        '=IFERROR(INDEX(BW_NRB,MATCH(VALUE(B7),BW_MHZ,0)),IFERROR(INDEX(BW_NRB,MATCH(B7,BW_ENUM,0)),"BW?"))',
         norm,
     )
-    ws.write("E7", "New LTE power per PA (W)", lab)
-    b.f(ws, "F7", '=IF(ISNUMBER(F6),F5/F6,"")', out)
-    ws.write("G7", "typical target was 20 W/PA", b.fmt(font_color="#595959", italic=True))
-    ws.write("E21", "Current LTE W/PA (before GSM)", lab)
-    b.f(ws, "F21", '=IF(ISNUMBER(F6),B5/F6,"")', calc)
-    ws.write("E22", "vs RRU rated W/port", lab)
+    ws.write("E7", "Pa used (dB)", lab)
     b.f(
-        ws, "F22",
-        '=IF(OR(NOT(ISNUMBER(F7)),NOT(ISNUMBER(B15))),"",IF(F7+B6/IF(F6=0,1,F6)>B15,"OVER PORT RATING",'
-        'IF(F21>B15,"Current Tx already over rating",IF(ABS(F21-20)<1,"Typical 20 W/PA practice",'
-        'IF(ABS(F21-40)<1,"Exceptional full-port 40 W/PA","Check W/PA")))))',
-        out_txt,
-    )
-    ws.write("E8", "N_RB", lab)
-    b.f(
-        ws, "F8",
-        '=IFERROR(INDEX(BW_NRB,MATCH(VALUE(B8),BW_MHZ,0)),IFERROR(INDEX(BW_NRB,MATCH(B8,BW_ENUM,0)),"BW?"))',
+        ws, "F7",
+        '=IFERROR(VALUE(B10),IFERROR(INDEX(PA_DB,MATCH(B10,PA_ENUM,0)),"Pa?"))',
         norm,
     )
-    ws.write("E9", "Pa used (dB)", lab)
+    ws.write("E8", "Pb used", lab)
+    b.f(ws, "F8", "=B11", norm)
+    ws.write("E9", "CRS ports used", lab)
+    b.f(ws, "F9", '=MIN(F5,IF(B9="",2,B9))', norm)
+    ws.write("E10", "RE-equiv. factor", lab)
     b.f(
-        ws, "F9",
-        '=IFERROR(VALUE(B11),IFERROR(INDEX(PA_DB,MATCH(B11,PA_ENUM,0)),"Pa?"))',
-        norm,
-    )
-    ws.write("E10", "Pb used", lab)
-    b.f(ws, "F10", "=B12", norm)
-    ws.write("E11", "CRS ports used", lab)
-    b.f(ws, "F11", "=MIN(F6,IF(B10=\"\",2,B10))", norm)
-    # RE factor
-    ws.write("E12", "RE-equiv. factor", lab)
-    b.f(
-        ws, "F12",
-        '=IF(OR(NOT(ISNUMBER(F8)),NOT(ISNUMBER(F9))),"",F8*MAX(12*10^(F9/10),'
-        '2+IF(F11=1,10,8)*10^(F9/10)*IF(F11=1,INDEX(PB_RATIO_1P,F10+1),INDEX(PB_RATIO_2P,F10+1))))',
+        ws, "F10",
+        '=IF(OR(NOT(ISNUMBER(F6)),NOT(ISNUMBER(F7))),"",F6*MAX(12*10^(F7/10),'
+        '2+IF(F9=1,10,8)*10^(F7/10)*IF(F9=1,INDEX(PB_RATIO_1P,F8+1),INDEX(PB_RATIO_2P,F8+1))))',
         calc,
     )
-    ws.write("E13", "NEW RS (0.1 dBm)", lab)
+    # Current LTE from RS/Pa/Pb (forward model)
+    ws.write("E11", "Current LTE W/PA (calculated)", lab)
     b.f(
-        ws, "F13",
-        '=IF(OR(F7<=0,F12=""),"NO ROOM",MAX(-600,MIN(500,INT(10*(10*LOG10(F7*1000/F12))+0.000001))))',
-        out0,
-    )
-    ws.write("E14", "RS change (dB)", lab)
-    b.f(ws, "F14", '=IF(ISNUMBER(F13),F13/10-B13/10,"")', out)
-    ws.write("E15", "PaPcOff (CME)", lab)
-    b.f(ws, "F15", '=IFERROR(INDEX(PA_ENUM,MATCH(F9,PA_DB,0)),"")', out_txt)
-    ws.write("E16", "Keep Tx mode", lab)
-    b.f(ws, "F16", "=B9", out_txt)
-    ws.write("E17", "Option A MML (lower RS, keep Pa/Pb)", lab)
-    b.f(
-        ws, "F17",
-        '=IF(ISNUMBER(F13),"MOD PDSCHCFG:LocalCellId="&B14&",ReferenceSignalPwr="&F13&";","")',
-        out_txt,
-    )
-
-    ws.write("E18", "Option B — keep current RS, lower Pa/Pb if it fits", lab)
-    b.f(
-        ws, "F18",
-        '=IF(OR(F7<=0,NOT(ISNUMBER(F9))),"",IFERROR(INDEX(LAD_PA,MATCH(MIN(F9,'
-        '10*LOG10(F7*1000/(12*F8*10^(B13/100))))+0.000001,LAD_PA,1)),"n/a"))',
+        ws, "F11",
+        '=IF(OR(F10="",NOT(ISNUMBER(B12))),"",10^((B12/10-30)/10)*F10)',
         out,
     )
-    ws.write("E19", "Option B PaPcOff / Pb", lab)
+    ws.write("E12", "Current LTE total (W) calculated", lab)
+    b.f(ws, "F12", '=IF(AND(ISNUMBER(F11),ISNUMBER(F5)),F11*F5,"")', out)
+    ws.write("G12", "← you do NOT enter this", b.fmt(font_color="#548235", bold=True))
+    # New LTE after GSM carve
+    ws.write("E13", "New LTE total power (W)", lab)
+    b.f(ws, "F13", '=IF(ISNUMBER(F12),MAX(0,F12-B5-B6),"")', out)
+    ws.write("E14", "New LTE power per PA (W)", lab)
+    b.f(ws, "F14", '=IF(AND(ISNUMBER(F13),ISNUMBER(F5),F5>0),F13/F5,"")', out)
+    ws.write("E15", "NEW RS (0.1 dBm)", lab)
+    b.f(
+        ws, "F15",
+        '=IF(OR(NOT(ISNUMBER(F14)),F14<=0,F10=""),"NO ROOM",'
+        'MAX(-600,MIN(500,INT(10*(10*LOG10(F14*1000/F10))+0.000001))))',
+        out0,
+    )
+    ws.write("E16", "RS change (dB)", lab)
+    b.f(ws, "F16", '=IF(ISNUMBER(F15),F15/10-B12/10,"")', out)
+    ws.write("E17", "PaPcOff (CME)", lab)
+    b.f(ws, "F17", '=IFERROR(INDEX(PA_ENUM,MATCH(F7,PA_DB,0)),"")', out_txt)
+    ws.write("E18", "Keep Tx mode", lab)
+    b.f(ws, "F18", "=B8", out_txt)
+    ws.write("E19", "Option A MML (lower RS, keep Pa/Pb)", lab)
     b.f(
         ws, "F19",
-        '=IF(ISNUMBER(F18),INDEX(LAD_ENUM,MATCH(F18,LAD_PA,0))&" / Pb "&INDEX(LAD_PB,MATCH(F18,LAD_PA,0)),"")',
+        '=IF(ISNUMBER(F15),"MOD PDSCHCFG:LocalCellId="&B13&",ReferenceSignalPwr="&F15&";","")',
         out_txt,
     )
-    ws.write("E20", "Status", lab)
+    ws.write("E20", "Option B — keep RS, lower Pa/Pb if fits", lab)
     b.f(
         ws, "F20",
-        '=IF(F5<=0,"NO ROOM FOR LTE — reduce GSM Power or raise RRU Power",'
-        'IF(ISNUMBER(F13),IF(F13<B13,"REDUCE LTE RS by "&TEXT(B13/10-F13/10,"0.0")&" dB","LTE power OK at current RS"),F13))',
+        '=IF(OR(NOT(ISNUMBER(F14)),F14<=0,NOT(ISNUMBER(F7))),"",IFERROR(INDEX(LAD_PA,MATCH(MIN(F7,'
+        '10*LOG10(F14*1000/(12*F6*10^(B12/100))))+0.000001,LAD_PA,1)),"n/a"))',
+        out,
+    )
+    ws.write("E21", "Option B PaPcOff / Pb", lab)
+    b.f(
+        ws, "F21",
+        '=IF(ISNUMBER(F20),INDEX(LAD_ENUM,MATCH(F20,LAD_PA,0))&" / Pb "&INDEX(LAD_PB,MATCH(F20,LAD_PA,0)),"")',
+        out_txt,
+    )
+    ws.write("E22", "Status", lab)
+    b.f(
+        ws, "F22",
+        '=IF(NOT(ISNUMBER(F12)),"Check cell params",'
+        'IF(F13<=0,"NO ROOM FOR LTE — reduce GSM Power",'
+        'IF(AND(ISNUMBER(F14),ISNUMBER(B14),F14>B14),"New LTE W/PA exceeds RRU rating",'
+        'IF(ISNUMBER(F15),IF(F15<B12,"REDUCE LTE RS by "&TEXT(B12/10-F15/10,"0.0")&" dB",'
+        '"LTE power OK at current RS"),F15))))',
+        out_txt,
+    )
+    ws.write("E23", "Practice check", lab)
+    b.f(
+        ws, "F23",
+        '=IF(NOT(ISNUMBER(F11)),"",IF(ABS(F11-20)<1.5,"Typical ~20 W/PA",'
+        'IF(ABS(F11-40)<2,"Exceptional ~40 W/PA (full port)","Other W/PA")))',
         out_txt,
     )
 
-    # Batch table
+    # Batch table — J = GSM only critical; L/M = calculated current LTE
     headers = [
         ("A", "Site"), ("B", "Cell"), ("C", "Local\nCell ID"), ("D", "Bandwidth\n(MHz)"),
         ("E", "TxRxMode\n(KEEP)"), ("F", "CRS\nports"), ("G", "Current\nPa"), ("H", "Current\nPb"),
-        ("I", "Current RS\n(0.1 dBm)"), ("J", "RRU Power\n= current LTE\nTx (W) CRITICAL"),
-        ("K", "GSM Power\n(W) CRITICAL"),
-        ("L", "Margin\n(W)"), ("M", "New LTE\ntotal (W)"), ("N", "TX\nchannels"),
-        ("O", "New LTE\nper PA (W)"), ("P", "N_RB"), ("Q", "Pa (dB)"), ("R", "Pb"),
-        ("S", "NEW RS\n(0.1 dBm)"), ("T", "RS change\n(dB)"), ("U", "PaPcOff"),
-        ("V", "Status"), ("W", "Opt B Pa"), ("X", "Opt B PaPcOff"), ("Y", "Opt B Pb"),
-        ("Z", "Opt B fits?"), ("AA", "Proposed action"), ("AB", "MML Option A (lower RS)"),
-        ("AC", "MML Option B (keep RS, lower Pa/Pb)"),
+        ("I", "Current RS\n(0.1 dBm)"), ("J", "GSM Power\n(W) CRITICAL"), ("K", "Margin\n(W)"),
+        ("L", "Current LTE\ntotal (W) CALC"), ("M", "Current LTE\nW/PA CALC"),
+        ("N", "New LTE\ntotal (W)"), ("O", "TX\nchannels"), ("P", "New LTE\nper PA (W)"),
+        ("Q", "N_RB"), ("R", "Pa (dB)"), ("S", "Pb"),
+        ("T", "NEW RS\n(0.1 dBm)"), ("U", "RS change\n(dB)"), ("V", "PaPcOff"),
+        ("W", "Status"), ("X", "Opt B Pa"), ("Y", "Opt B PaPcOff"), ("Z", "Opt B Pb"),
+        ("AA", "Opt B fits?"), ("AB", "Proposed action"), ("AC", "MML Option A (lower RS)"),
+        ("AD", "MML Option B (keep RS, lower Pa/Pb)"),
     ]
     ws.merge_range(
-        "A23:L23",
-        "INPUTS (blue) — RRU Power = current LTE cell Tx (typical 2T=40); GSM Power; keep Tx mode. Dump examples below.",
+        "A25:K25",
+        "INPUTS — blue = cell params (already given) + GSM Power (ONLY power input). Dump examples below.",
         b.head("#2F75B5"),
     )
-    ws.merge_range("M23:V23", "OUTPUT — new LTE power + RS (Tx mode unchanged)", b.head("#548235"))
-    ws.merge_range("W23:AC23", "Option B (keep RS) + MML", b.head("#C55A11"))
-    input_cols = set("ABCDEFGHIJKL")
-    result_cols = set("MNOPQRSTUV")
+    ws.merge_range("L25:W25", "OUTPUT — current LTE calculated, then new LTE + RS (Tx mode unchanged)", b.head("#548235"))
+    ws.merge_range("X25:AD25", "Option B (keep RS) + MML", b.head("#C55A11"))
+    input_cols = set("ABCDEFGHIJK")
+    result_cols = set("LMNOPQRSTUVW")
     for letter, text in headers:
-        if letter in ("J", "K"):
+        if letter == "J":
             colour = "#C00000"
         elif letter in input_cols:
             colour = "#2F75B5"
@@ -1171,115 +1185,118 @@ def sheet_gl_adjust(b: Book):
             colour = "#548235"
         else:
             colour = "#C55A11"
-        ws.write(f"{letter}24", text, b.head(colour))
-    ws.set_row(23, 40)
+        ws.write(f"{letter}26", text, b.head(colour))
+    ws.set_row(25, 40)
 
     for i in range(GL_ADJUST_ROWS):
-        r = 25 + i
+        r = 27 + i
         if i < len(GL_ADJUST_EXAMPLES):
-            write_input_cells(b, ws, r, GL_ADJUST_EXAMPLES[i], list("ABCDEFGHIJKL"))
+            write_input_cells(b, ws, r, GL_ADJUST_EXAMPLES[i], list("ABCDEFGHIJK"))
         else:
-            write_input_cells(b, ws, r, [""] * 12, list("ABCDEFGHIJKL"))
+            write_input_cells(b, ws, r, [""] * 11, list("ABCDEFGHIJK"))
+            ws.write_blank(f"J{r}", None, b.cell(bg="#FCE4D6"))
 
-        # Highlight critical input columns
-        for col in ("J", "K"):
-            if i >= len(GL_ADJUST_EXAMPLES):
-                ws.write_blank(f"{col}{r}", None, b.cell(bg="#FCE4D6"))
-
-        guard = f'IF(OR(J{r}="",K{r}="",E{r}=""),""'
-        b.f(ws, f"M{r}", f'={guard},MAX(0,J{r}-K{r}-IF(L{r}="",0,L{r})))', out)
+        guard = f'IF(OR(J{r}="",E{r}="",I{r}=""),""'
+        # Normalised
         b.f(
-            ws, f"N{r}",
+            ws, f"O{r}",
             f'={guard},IFERROR(VALUE(E{r}),IFERROR(VALUE(LEFT(E{r},FIND("T",UPPER(E{r}))-1)),"Tx?")))',
-            norm,
-        )
-        b.f(ws, f"O{r}", f'={guard},IF(ISNUMBER(N{r}),M{r}/N{r},""))', out)
-        b.f(
-            ws, f"P{r}",
-            f'={guard},IFERROR(INDEX(BW_NRB,MATCH(VALUE(D{r}),BW_MHZ,0)),IFERROR(INDEX(BW_NRB,MATCH(D{r},BW_ENUM,0)),"BW?")))',
             norm,
         )
         b.f(
             ws, f"Q{r}",
+            f'={guard},IFERROR(INDEX(BW_NRB,MATCH(VALUE(D{r}),BW_MHZ,0)),IFERROR(INDEX(BW_NRB,MATCH(D{r},BW_ENUM,0)),"BW?")))',
+            norm,
+        )
+        b.f(
+            ws, f"R{r}",
             f'={guard},IFERROR(VALUE(G{r}),IFERROR(INDEX(PA_DB,MATCH(G{r},PA_ENUM,0)),"Pa?")))',
             norm,
         )
-        b.f(ws, f"R{r}", f'={guard},H{r})', norm)
+        b.f(ws, f"S{r}", f'={guard},H{r})', norm)
+        crs = f'MIN(O{r},IF(F{r}="",2,IFERROR(VALUE(F{r}),IFERROR(VALUE(RIGHT(F{r},1)),2))))'
         fac = (
-            f"P{r}*MAX(12*10^(Q{r}/10),2+IF(MIN(N{r},IF(F{r}=\"\",2,F{r}))=1,10,8)*10^(Q{r}/10)*"
-            f"IF(MIN(N{r},IF(F{r}=\"\",2,F{r}))=1,INDEX(PB_RATIO_1P,R{r}+1),INDEX(PB_RATIO_2P,R{r}+1)))"
+            f"Q{r}*MAX(12*10^(R{r}/10),2+IF(({crs})=1,10,8)*10^(R{r}/10)*"
+            f"IF(({crs})=1,INDEX(PB_RATIO_1P,S{r}+1),INDEX(PB_RATIO_2P,S{r}+1)))"
         )
+        # Current LTE from params
         b.f(
-            ws, f"S{r}",
-            f'={guard},IF(OR(O{r}<=0,NOT(ISNUMBER(P{r})),NOT(ISNUMBER(Q{r}))),"NO ROOM",'
-            f'MAX(-600,MIN(500,INT(10*(10*LOG10(O{r}*1000/({fac})))+0.000001)))))',
+            ws, f"M{r}",
+            f'={guard},IF(OR(NOT(ISNUMBER(Q{r})),NOT(ISNUMBER(R{r})),NOT(ISNUMBER(I{r}))),"",'
+            f'10^((I{r}/10-30)/10)*({fac})))',
+            out,
+        )
+        b.f(ws, f"L{r}", f'={guard},IF(AND(ISNUMBER(M{r}),ISNUMBER(O{r})),M{r}*O{r},""))', out)
+        # New LTE
+        b.f(
+            ws, f"N{r}",
+            f'={guard},IF(ISNUMBER(L{r}),MAX(0,L{r}-J{r}-IF(K{r}="",0,K{r})),""))',
+            out,
+        )
+        b.f(ws, f"P{r}", f'={guard},IF(AND(ISNUMBER(N{r}),ISNUMBER(O{r}),O{r}>0),N{r}/O{r},""))', out)
+        b.f(
+            ws, f"T{r}",
+            f'={guard},IF(OR(NOT(ISNUMBER(P{r})),P{r}<=0,NOT(ISNUMBER(Q{r})),NOT(ISNUMBER(R{r}))),"NO ROOM",'
+            f'MAX(-600,MIN(500,INT(10*(10*LOG10(P{r}*1000/({fac})))+0.000001)))))',
             out0,
         )
-        b.f(ws, f"T{r}", f'={guard},IF(ISNUMBER(S{r}),S{r}/10-I{r}/10,""))', calc)
-        b.f(ws, f"U{r}", f'={guard},IFERROR(INDEX(PA_ENUM,MATCH(Q{r},PA_DB,0)),""))', out_txt)
-        b.f(
-            ws, f"V{r}",
-            f'={guard},IF(M{r}<=0,"NO ROOM FOR LTE",'
-            f'IF(ISNUMBER(S{r}),IF(S{r}<I{r},"REDUCE RS","OK"),S{r})))',
-            out_txt,
-        )
+        b.f(ws, f"U{r}", f'={guard},IF(ISNUMBER(T{r}),T{r}/10-I{r}/10,""))', calc)
+        b.f(ws, f"V{r}", f'={guard},IFERROR(INDEX(PA_ENUM,MATCH(R{r},PA_DB,0)),""))', out_txt)
         b.f(
             ws, f"W{r}",
-            f'={guard},IF(OR(O{r}<=0,NOT(ISNUMBER(Q{r}))),"",IFERROR(INDEX(LAD_PA,MATCH(MIN(Q{r},'
-            f'10*LOG10(O{r}*1000/(12*P{r}*10^(I{r}/100))))+0.000001,LAD_PA,1)),"n/a")))',
-            calc,
+            f'={guard},IF(N{r}<=0,"NO ROOM FOR LTE",'
+            f'IF(ISNUMBER(T{r}),IF(T{r}<I{r},"REDUCE RS","OK"),T{r})))',
+            out_txt,
         )
         b.f(
             ws, f"X{r}",
-            f'=IF(ISNUMBER(W{r}),INDEX(LAD_ENUM,MATCH(W{r},LAD_PA,0)),"")',
-            out_txt,
+            f'={guard},IF(OR(NOT(ISNUMBER(P{r})),P{r}<=0,NOT(ISNUMBER(R{r}))),"",IFERROR(INDEX(LAD_PA,MATCH(MIN(R{r},'
+            f'10*LOG10(P{r}*1000/(12*Q{r}*10^(I{r}/100))))+0.000001,LAD_PA,1)),"n/a")))',
+            calc,
         )
+        b.f(ws, f"Y{r}", f'=IF(ISNUMBER(X{r}),INDEX(LAD_ENUM,MATCH(X{r},LAD_PA,0)),"")', out_txt)
+        b.f(ws, f"Z{r}", f'=IF(ISNUMBER(X{r}),INDEX(LAD_PB,MATCH(X{r},LAD_PA,0)),"")', calc0)
         b.f(
-            ws, f"Y{r}",
-            f'=IF(ISNUMBER(W{r}),INDEX(LAD_PB,MATCH(W{r},LAD_PA,0)),"")',
-            calc0,
-        )
-        b.f(
-            ws, f"Z{r}",
-            f'=IF(ISNUMBER(W{r}),IF(W{r}<Q{r},"Yes — lower Pa","Same Pa"),"")',
+            ws, f"AA{r}",
+            f'=IF(ISNUMBER(X{r}),IF(X{r}<R{r},"Yes — lower Pa","Same Pa"),"")',
             norm,
         )
         b.f(
-            ws, f"AA{r}",
-            f'=IF(V{r}="","",IF(V{r}="NO ROOM FOR LTE","Reduce GSM Power or increase RRU Power",'
-            f'IF(V{r}="OK","No LTE change needed",'
-            f'IF(AND(ISNUMBER(W{r}),W{r}<Q{r}),"B: keep RS, set "&X{r}&" / Pb "&Y{r},'
-            f'"A: set ReferenceSignalPwr "&S{r}))))',
+            ws, f"AB{r}",
+            f'=IF(W{r}="","",IF(W{r}="NO ROOM FOR LTE","Reduce GSM Power",'
+            f'IF(W{r}="OK","No LTE change needed",'
+            f'IF(AND(ISNUMBER(X{r}),X{r}<R{r}),"B: keep RS, set "&Y{r}&" / Pb "&Z{r},'
+            f'"A: set ReferenceSignalPwr "&T{r}))))',
             out_txt,
         )
         b.f(
-            ws, f"AB{r}",
-            f'=IF(AND(ISNUMBER(S{r}),C{r}<>""),"MOD PDSCHCFG:LocalCellId="&C{r}&'
-            f'",ReferenceSignalPwr="&S{r}&";","")',
+            ws, f"AC{r}",
+            f'=IF(AND(ISNUMBER(T{r}),C{r}<>""),"MOD PDSCHCFG:LocalCellId="&C{r}&'
+            f'",ReferenceSignalPwr="&T{r}&";","")',
             b.cell(bg="#FFFFFF", align="left"),
         )
         b.f(
-            ws, f"AC{r}",
-            f'=IF(AND(ISNUMBER(W{r}),W{r}<Q{r},C{r}<>""),"MOD CELLDLPCPDSCHPA:LocalCellId="&C{r}&'
-            f'",PaPcOff="&X{r}&"; MOD PDSCHCFG:LocalCellId="&C{r}&",Pb="&Y{r}&";","")',
+            ws, f"AD{r}",
+            f'=IF(AND(ISNUMBER(X{r}),X{r}<R{r},C{r}<>""),"MOD CELLDLPCPDSCHPA:LocalCellId="&C{r}&'
+            f'",PaPcOff="&Y{r}&"; MOD PDSCHCFG:LocalCellId="&C{r}&",Pb="&Z{r}&";","")',
             b.cell(bg="#FFFFFF", align="left"),
         )
 
-    last = 24 + GL_ADJUST_ROWS
-    ws.freeze_panes(24, 3)
-    ws.autofilter(f"A24:AC{last}")
+    last = 26 + GL_ADJUST_ROWS
+    ws.freeze_panes(26, 3)
+    ws.autofilter(f"A26:AD{last}")
     ws.conditional_format(
-        f"V25:V{last}",
+        f"W27:W{last}",
         {"type": "text", "criteria": "containing", "value": "REDUCE",
          "format": b.fmt(bg_color="#FFEB9C", font_color="#7F6000")},
     )
     ws.conditional_format(
-        f"V25:V{last}",
+        f"W27:W{last}",
         {"type": "text", "criteria": "containing", "value": "NO ROOM",
          "format": b.fmt(bg_color="#FFC7CE", font_color="#9C0006")},
     )
     ws.conditional_format(
-        f"V25:V{last}",
+        f"W27:W{last}",
         {"type": "cell", "criteria": "==", "value": '"OK"',
          "format": b.fmt(bg_color="#C6EFCE", font_color="#006100")},
     )

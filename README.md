@@ -17,38 +17,32 @@ Unversioned names are only a “latest” alias. For production / network change
 
 | Current | File |
 |---------|------|
-| **v1.2.0** | `Huawei_LTE_Power_Mapping_v1.2.0.xlsx` |
-| v1.1.0 | `Huawei_LTE_Power_Mapping_v1.1.0.xlsx` |
-| v1.0.0 | `Huawei_LTE_Power_Mapping_v1.0.0.xlsx` |
+| **v1.3.0** | `Huawei_LTE_Power_Mapping_v1.3.0.xlsx` |
+| v1.2.0 | `Huawei_LTE_Power_Mapping_v1.2.0.xlsx` |
 | latest alias | `Huawei_LTE_Power_Mapping.xlsx` |
 
 Bump `WORKBOOK_VERSION` in `tools/build_power_mapping_workbook.py` on every release.
 
-## Main deliverable (v1.2.0)
+## Main deliverable (v1.3.0)
 
-**`Huawei_LTE_Power_Mapping_v1.2.0.xlsx`**
+**`Huawei_LTE_Power_Mapping_v1.3.0.xlsx`**
+
+### GL_Adjust — you enter GSM Power only
+
+1. Paste / keep cell params (BW, TxRxMode, Pa, Pb, RS) — already given.
+2. Enter **GSM Power (W)** only.
+3. Sheet **calculates current LTE** from those params, then:
+   - New LTE = Current LTE − GSM
+   - NEW RS / Pa / Pb / MML (Tx mode unchanged)
 
 | Sheet | Purpose |
 |--------|---------|
-| Version | Version number, build date, changelog |
-| Guide | Model, parameters, GL budget rules, network practice |
-| **GL_Adjust** | **PRIMARY.** LTE-only → GL. Critical inputs: **GSM Power** + **RRU Power (= current LTE cell Tx)**. Keeps Tx mode. Dump-backed examples |
-| Cell_Power | Real dump cells (typical 20 W/PA + exceptional ~40 W/PA) → power per PA |
-| Power_Mapping | LTE W per PA (default 20) → RS for each Pa/Pb |
-| RS_Matrix | Ready RS table by PA power × bandwidth |
-| GL_TRX_Addition | Shared PA budget at **40 W/port** (dump examples) |
-| Network_Configs | Distinct dump combinations + calculated power |
-| Self_Check | Reference cases (must show ALL PASS) |
-| Lookup | BW / Pb / Pa tables, RRU catalogue (2x40W / 4x40W first) |
-
-### Your target workflow (LTE-only → GL)
-
-1. Cell runs LTE-only at its current Tx (typical 2T = 40 W = 2×20 W/PA).
-2. Add GSM TRx and switch to **GL** mode.
-3. Open **GL_Adjust** → enter:
-   - **RRU Power (W)** — current LTE cell Tx (typical 40; exceptional full-port 2T = 80)
-   - **GSM Power (W)** — power to assign to GSM
-4. Sheet keeps **Tx mode** and calculates new LTE total / per-PA, NEW RS, Pa/Pb, MML.
+| **GL_Adjust** | **PRIMARY.** Only **GSM Power** input. Current LTE auto-calculated |
+| Cell_Power | Real dump cells → power per PA |
+| Power_Mapping | LTE W per PA (default 20) → RS |
+| RS_Matrix | RS by PA power × bandwidth |
+| GL_TRX_Addition | Port budget at 40 W/port |
+| Network_Configs / Self_Check / Lookup | Dump combos, ALL PASS checks, tables |
 
 Rebuild:
 
