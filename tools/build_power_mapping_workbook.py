@@ -26,16 +26,26 @@ from xlsxwriter.utility import xl_col_to_name
 ROOT = Path(__file__).resolve().parents[1]
 
 # Always ship a versioned workbook name. Bump WORKBOOK_VERSION on every release.
-WORKBOOK_VERSION = "1.1.0"
+WORKBOOK_VERSION = "1.2.0"
 WORKBOOK_DATE = date.today().isoformat()
 OUT = ROOT / f"Huawei_LTE_Power_Mapping_v{WORKBOOK_VERSION}.xlsx"
 OUT_LATEST = ROOT / "Huawei_LTE_Power_Mapping.xlsx"
 DUMPS = [ROOT / "ConfigurationData_1.xlsb", ROOT / "ConfigurationData_2.xlsb"]
 
+# Network practice (from dumps + operator): RRU 40 W/port; typical LTE 20 W/PA (2T → 40 W cell).
+RRU_PORT_W_DEFAULT = 40
+LTE_W_PER_PA_TYPICAL = 20
+
 CHANGELOG = [
     (
-        "1.1.0",
+        "1.2.0",
         WORKBOOK_DATE,
+        "Network practice: RRU 40 W/port, typical LTE 20 W/PA (2T=40 W). Dump-backed Cell_Power / "
+        "GL_Adjust examples (typical + exceptional ~40 W/PA). Defaults and Guide updated.",
+    ),
+    (
+        "1.1.0",
+        "2026-11-30",
         "Add GL_Adjust: LTE-only → GL. Critical inputs are GSM Power (W) and RRU Power (W = current "
         "full LTE Tx). Keeps Tx mode; outputs new LTE power, RS, Pa/Pb and MML.",
     ),
@@ -80,14 +90,15 @@ LADDER = [
     (3, "DB3_P_A", 0, "Type A-limited"),
 ]
 RRU_CLASSES = [
-    ("1x60W", 1, 60, "Generic class"),
-    ("1x80W", 1, 80, "Generic class"),
-    ("2x40W", 2, 40, "Generic class"),
+    ("2x40W", 2, 40, "YOUR NETWORK default — 40 W/port; typical LTE 20 W/PA (2T cell = 40 W)"),
+    ("4x40W", 4, 40, "YOUR NETWORK — 40 W/port; typical LTE 20 W/PA (4T cell = 80 W)"),
+    ("1x40W", 1, 40, "YOUR NETWORK — 40 W/port; typical LTE 20 W/PA on 1T"),
     ("2x60W", 2, 60, "Generic class"),
     ("2x80W", 2, 80, "Generic class"),
-    ("4x40W", 4, 40, "Generic class"),
     ("4x60W", 4, 60, "Generic class"),
     ("4x80W", 4, 80, "Generic class"),
+    ("1x60W", 1, 60, "Generic class"),
+    ("1x80W", 1, 80, "Generic class"),
 ]
 RRU_ROWS = 40
 
@@ -362,10 +373,10 @@ def sheet_lookup(b: Book):
         )
         ws.write_string(f"Q{r}", note, b.cell())
 
-    ws.write("A15", "RRU catalogue - enter your RRU models and the rated output power per TX port", sub)
+    ws.write("A15", "RRU catalogue - rated output power per TX port (YOUR NETWORK default = 40 W/port)", sub)
     ws.write(
         "A16",
-        "Generic classes are prefilled. Add model names from the Huawei hardware description of the exact band variant.",
+        "2x40W / 4x40W listed first. Typical LTE uses 20 W/PA on these ports. Add exact Huawei model names for your band variant.",
         b.fmt(italic=True, font_color="#595959"),
     )
     for col, text in zip("ABCD", ["RRU model / class", "TX ports", "Rated W per TX port", "Notes"]):
@@ -433,10 +444,14 @@ GUIDE = [
     ("kv", "Build date", "__DATE__"),
     ("kv", "File name", "__FILENAME__"),
     ("kv", "Rule", "Always use the versioned file (…_vX.Y.Z.xlsx). Do not edit an unversioned copy for production changes."),
+    ("h", "Your network practice (defaults in this workbook)"),
+    ("kv", "RRU rated power", "40 W per TX port (2x40W / 4x40W classes in Lookup)."),
+    ("kv", "Typical LTE power", "20 W per PA for one LTE cell. 2T → 2×20 = 40 W cell total. 4T → 4×20 = 80 W."),
+    ("kv", "Exceptional cases", "Some dump cells use ~40 W/PA (full port). Examples are marked Exceptional in Cell_Power / GL_Adjust."),
     ("h", "Your target workflow (start here: GL_Adjust)"),
-    ("p", "Today the LTE cell runs LTE-only at full RRU power (e.g. 20 MHz, full Tx). You will enable GL mode and assign GSM TRX power taken from that LTE Tx budget. Tx mode stays the same."),
-    ("kv", "Input 1 — RRU Power (W)", "Current full LTE Tx power (= RRU budget before GL). Default it to what the cell uses today."),
-    ("kv", "Input 2 — GSM Power (W)", "Power you will assign to GSM after GL. This is carved out of RRU Power."),
+    ("p", "LTE-only cell today (often 20 MHz) at its current Tx. You will enable GL and assign GSM TRX power taken from that LTE Tx budget. Tx mode stays the same."),
+    ("kv", "Input 1 — RRU Power (W)", "Current LTE cell Tx power (= what the cell uses today). Typical 2T = 40 W (2×20). Exceptional full-port 2T = 80 W (2×40)."),
+    ("kv", "Input 2 — GSM Power (W)", "Power you will assign to GSM after GL. This is carved out of current LTE Tx."),
     ("kv", "Result", "New LTE power = RRU Power − GSM Power. Then RS / Pa / Pb are recalculated for the same BW and Tx mode."),
     ("h", "What this workbook answers"),
     ("p", "1. LTE-only → GL: enter GSM Power + RRU Power → new LTE RS/Pa/Pb (GL_Adjust)."),
@@ -444,14 +459,14 @@ GUIDE = [
     ("p", "3. For a given LTE power per PA port, which RS / Pa / Pb values can be configured?  (Power_Mapping, RS_Matrix)"),
     ("p", "4. Detailed per-port GSM TRX count budget (GL_TRX_Addition)."),
     ("h", "Sheets"),
-    ("kv", "GL_Adjust", "PRIMARY. LTE-only → GL. Critical inputs: GSM Power, RRU Power. Keeps Tx mode. Outputs new LTE power + RS/Pa/Pb + MML."),
-    ("kv", "Cell_Power", "Forward calculation, one row per cell. Dump values can be pasted as they are (CELL_BW_N100, 2T2R, CRS_PORT_2, DB_3_P_A, 182)."),
-    ("kv", "Power_Mapping", "Inverse calculation: enter LTE W per PA port, bandwidth and TX mode; get the RS to configure for every Pa/Pb combination."),
+    ("kv", "GL_Adjust", "PRIMARY. LTE-only → GL. Critical inputs: GSM Power, RRU Power (current LTE Tx). Keeps Tx mode. Dump-backed examples."),
+    ("kv", "Cell_Power", "Forward calculation. First rows are real cells from your ConfigurationData dumps (typical 20 W/PA + exceptional ~40 W/PA)."),
+    ("kv", "Power_Mapping", "Inverse calculation: enter LTE W per PA port (default 20), bandwidth and TX mode; get RS for every Pa/Pb."),
     ("kv", "RS_Matrix", "Ready table: RS power by PA power and bandwidth for the eight efficient Pa/Pb pairs."),
-    ("kv", "GL_TRX_Addition", "Detailed per-port budget when you know TRX count and TRX watts."),
+    ("kv", "GL_TRX_Addition", "Detailed per-port budget (default rated 40 W/port) when you know TRX count and TRX watts."),
     ("kv", "Network_Configs", "Every distinct parameter combination in your two configuration dumps with its cell count and calculated power."),
     ("kv", "Self_Check", "Reference cases with expected results. All rows must show PASS."),
-    ("kv", "Lookup", "Bandwidth, Pb and Pa tables, the Pa/Pb ladder, your RRU catalogue and unit converters."),
+    ("kv", "Lookup", "Bandwidth, Pb and Pa tables, the Pa/Pb ladder, your RRU catalogue (40 W/port first) and unit converters."),
     ("h", "Colours"),
     ("kv", "Blue cells", "Inputs. Type or paste here."),
     ("kv", "Grey cells", "Inputs converted to numbers. 'Check inputs' means a value was not recognised."),
@@ -467,8 +482,8 @@ GUIDE = [
     ("h", "The model"),
     ("kv", "Type A symbol (no CRS)", "P_A = RS × 12 × N_RB × ρA.  All 12 subcarriers of each RB carry PDSCH."),
     ("kv", "Type B symbol (with CRS)", "P_B = RS × N_RB × (2 + n × ρB).  Per RB the TX channel sends 2 CRS REs and n PDSCH REs: n = 8 with 2 or 4 CRS ports (the other port's 2 CRS REs are muted), n = 10 with 1 CRS port."),
-    ("kv", "Power per PA / TX port", "P_PA = MAX(P_A, P_B).  This is the figure to compare with the RRU rating per port."),
-    ("kv", "Cell total power", "P_PA × number of TX channels."),
+    ("kv", "Power per PA / TX port", "P_PA = MAX(P_A, P_B).  Compare with RRU rating per port (40 W) and your target (typically 20 W)."),
+    ("kv", "Cell total power", "P_PA × number of TX channels. Typical 2T = 40 W; exceptional full-port 2T = 80 W."),
     ("kv", "Inverse", "RS_max (dBm) = 10·log10( P_PA in mW ÷ ( N_RB × MAX(12·ρA, 2 + n·ρB) ) ), then rounded DOWN to 0.1 dB so the PA budget is never exceeded."),
     ("kv", "Huawei rule of thumb", "For the balanced pairs (Pa 0/Pb 0, −3/1, −4.77/2, −6/3) the model reduces to RS = P_PA(dBm) − 10·log10(12·N_RB) + 10·log10(1 + Pb)."),
     ("kv", "RS per logical CRS port", "RS + 10·log10(TX channels ÷ CRS ports). Comparable across 2T, 4T and massive MIMO cells; this is the level the UE measures as RSRP reference."),
@@ -476,13 +491,13 @@ GUIDE = [
     ("p", "A PA must be sized for the stronger of the two symbol types. A pair is efficient when the CRS symbol does not need more power than the data symbol. For each Pa the lowest such Pb is: 3/0, 2/0, 1/0, 0/0, −1.77/1, −3/1, −4.77/2, −6/3."),
     ("p", "At the same PA power, Pa −3 / Pb 1 gives 3 dB more RS power than Pa 0 / Pb 0 with the same PDSCH power per RE. So when LTE power has to come down, lowering Pa while keeping RS protects RSRP coverage; lowering RS shrinks coverage and data power together."),
     ("h", "GL port budget"),
-    ("p", "The limit applies to each PA port, not to the RRU total:   LTE W per PA + GSM W on that port + other carriers on that port + margin ≤ rated W per port."),
+    ("p", "The limit applies to each PA port, not to the RRU total:   LTE W per PA + GSM W on that port + other carriers on that port + margin ≤ rated W per port (40 W)."),
     ("p", "GSM TRXs are counted on the busiest port: ROUNDUP(TRX count ÷ ports carrying GSM). If a TRX transmits on both ports (transmit diversity, PBT), enter 1 port and the TRX power per port."),
     ("p", "Option A lowers ReferenceSignalPwr and keeps Pa/Pb. Option B keeps ReferenceSignalPwr and moves Pa/Pb down the ladder. The sheet proposes B when a ladder step fits, otherwise A. Choosing between them is an RF policy decision."),
     ("h", "Checked against your network"),
     ("p", "__NETWORK__"),
     ("h", "Not modelled - check these before applying a change"),
-    ("p", "1. RRU rating is your input. Take the rated power per port, the supported GSM+LTE carrier combinations and the carrier limits from the Huawei hardware description of the exact RRU model and band."),
+    ("p", "1. RRU rating is your input. Default here is 40 W/port. Confirm from the Huawei hardware description of the exact RRU model and band."),
     ("p", "2. GSM TRX power per port and the TRX-to-port allocation are your inputs. They are not in the LTE dumps."),
     ("p", "3. Features that change the budget are assumed off: GSM/LTE dynamic power sharing, PDSCH power boosting, CRS power boosting or reduction, cell power limit, per-antenna TX power offsets. They are at default in both dumps."),
     ("p", "4. Customised or compact bandwidth uses fewer RBs than the standard value, so the result is conservative for those cells (10 cells in the dumps)."),
@@ -586,14 +601,20 @@ CELL_INPUT_HEADERS = [
 ]
 CELL_INPUTS = {"bw": "D", "tx": "E", "crsin": "F", "pain": "G", "pbin": "H", "rsin": "I"}
 
+# Real cells from ConfigurationData dumps. Typical ≈20 W/PA; Exceptional ≈40 W/PA (full port).
 CELL_EXAMPLES = [
-    ("Example", "20 MHz 2T, Pa -3 / Pb 1", "", 20, 2, 2, -3, 1, 182),
-    ("Example", "20 MHz 2T, Pa -1.77 / Pb 1", "", 20, 2, 2, -1.77, 1, 169.5),
-    ("Example", "20 MHz 2T, Pa -1.77 / Pb 0", "", 20, 2, 2, -1.77, 0, 182),
-    ("Example", "20 MHz 2T, Pa 0 / Pb 0", "", 20, 2, 2, 0, 0, 182),
-    ("Example", "L09 5 MHz 2T (dump format)", 14, "CELL_BW_N25", "2T2R", "CRS_PORT_2", "DB0_P_A", 0, 182),
-    ("Example", "L18 20 MHz 4T (dump format)", 11, "CELL_BW_N100", "4T4R", "CRS_PORT_4", "DB_3_P_A", 1, 182),
-    ("Example", "L26 20 MHz 32T (dump format)", 21, "CELL_BW_N100", "32T32R", "CRS_PORT_2", "DB_3_P_A", 1, 61),
+    # Typical ~20 W/PA (2T → ~40 W cell) — dominant L09 5 MHz pattern (~9k cells)
+    ("SYSDR98", "Typical 20W/PA — L09 5MHz 2T", 14, "CELL_BW_N25", "2T2R", "CRS_PORT_2", "DB0_P_A", 0, 182),
+    ("BMSDR24", "Typical 20W/PA — L09 5MHz 2T Pb1", 11, "CELL_BW_N25", "2T2R", "CRS_PORT_2", "DB0_P_A", 1, 182),
+    ("BMSDR48", "Typical 20W/PA — L09 5MHz Pa-3", 12, "CELL_BW_N25", "2T2R", "CRS_PORT_2", "DB_3_P_A", 1, 212),
+    ("SYSDRB5", "Typical 20W/PA — L18 20MHz 2T (rare)", 15, "CELL_BW_N100", "2T2R", "CRS_PORT_2", "DB_3_P_A", 1, 152),
+    ("SYSDR98", "Typical 20W/PA — L26 20MHz 4T", 71, "CELL_BW_N100", "4T4R", "CRS_PORT_4", "DB_3_P_A", 1, 152),
+    ("SYSDR98", "Typical 20W/PA — L09 5MHz 1T", 15, "CELL_BW_N25", "1T2R", "CRS_PORT_2", "DB0_P_A", 0, 182),
+    # Exceptional ~40 W/PA (2T → ~80 W cell) — e.g. most L18 20 MHz 2T in dumps
+    ("SRSBD02", "Exceptional 40W/PA — L18 20MHz 2T", 11, "CELL_BW_N100", "2T2R", "CRS_PORT_2", "DB_3_P_A", 1, 182),
+    ("SYSDRC2", "Exceptional 40W/PA — L18 Pa0/Pb0", 13, "CELL_BW_N100", "2T2R", "CRS_PORT_2", "DB0_P_A", 0, 152),
+    ("KSKTD09", "Exceptional 40W/PA — L09 5MHz", 13, "CELL_BW_N25", "2T2R", "CRS_PORT_2", "DB0_P_A", 0, 212),
+    ("BMASG12", "Exceptional 40W/PA — L21 15MHz", 21, "CELL_BW_N75", "2T2R", "CRS_PORT_2", "DB_1DOT77_P_A", 1, 182),
 ]
 
 
@@ -615,8 +636,9 @@ def sheet_cell_power(b: Book):
     ws.merge_range("A1:I1", "Cell power from RS / Pa / Pb", b.fmt(bold=True, font_size=14, font_color=C_HEAD))
     ws.merge_range(
         "A2:AD2",
-        "Fill the blue columns (type values or paste them from the CELL, PDSCHCFG and CELLDLPCPDSCHPA dump sheets). "
-        "Compare POWER PER PA / TX PORT with the RRU rating per port. Copy the last row down if you need more than "
+        "YOUR NETWORK: RRU 40 W/port; typical LTE 20 W/PA (2T cell total 40 W). First rows = real dump cells "
+        "(Typical ~20 W/PA + Exceptional ~40 W/PA). Fill blue columns from CELL / PDSCHCFG / CELLDLPCPDSCHPA. "
+        "Compare POWER PER PA with 40 W rated (and your 20 W target). Copy the last row down if you need more than "
         f"{CELL_ROWS} rows.",
         b.fmt(italic=True, font_color="#595959"),
     )
@@ -660,14 +682,15 @@ def sheet_power_mapping(b: Book):
     ws.merge_range("A1:P1", "Power mapping: LTE power per PA port → RS / Pa / Pb", b.fmt(bold=True, font_size=14, font_color=C_HEAD))
     ws.merge_range(
         "A2:P2",
-        "Enter the LTE power available on one PA port. The tables give, for each Pa/Pb pair, the highest "
-        "ReferenceSignalPwr that stays within that power.",
+        "YOUR NETWORK default: 20 W per PA (RRU rated 40 W/port). Enter LTE power available on one PA port. "
+        "Tables give, for each Pa/Pb pair, the highest ReferenceSignalPwr that stays within that power.",
         b.fmt(italic=True, font_color="#595959"),
     )
     lab = b.cell(align="left", bold=True)
     inp = b.cell(bg=C_INPUT)
     ws.merge_range("A4:B4", "LTE power available per PA port (W)", lab)
-    ws.write_number("C4", 20, inp)
+    ws.write_number("C4", LTE_W_PER_PA_TYPICAL, inp)
+    ws.write("D4", "← typical; exceptional full-port = 40", b.fmt(font_color="#C00000", bold=True))
     ws.merge_range("A5:B5", "Bandwidth (MHz or CME value)", lab)
     ws.write_number("C5", 5, inp)
     ws.merge_range("A6:B6", "TxRxMode (2 or 2T2R)", lab)
@@ -858,13 +881,14 @@ GL_EXT = [
 ]
 GL_EXAMPLES = [
     # site, cell, id, bw, tx, crs, pa, pb, rs, model, rated, ports, now, add, trxW, other, margin
-    ("Example", "No addition", 14, 5, "2T2R", 2, 0, 0, 182, "2x40W", "", 2, 2, 0, 20, 0, 0),
-    ("Example", "Add 2 TRX, room exists", 14, 5, "2T2R", 2, 0, 0, 182, "2x60W", "", 2, 2, 2, 20, 0, 0),
-    ("Example", "Add 2 TRX, LTE must drop", 14, 5, "2T2R", 2, 0, 0, 182, "2x60W", "", 2, 4, 2, 15, 0, 0),
-    ("Example", "Add 1 TRX (odd count)", 14, 5, "2T2R", 2, 0, 0, 182, "", 40, 2, 2, 1, 12, 0, 0),
-    ("Example", "GSM alone fills the PA", 14, 5, "2T2R", 2, 0, 0, 182, "2x40W", "", 2, 2, 2, 20, 0, 0),
-    ("Example", "Remove 2 TRX", 14, 5, "2T2R", 2, -3, 1, 182, "2x40W", "", 2, 4, -2, 15, 0, 0),
-    ("Example", "1T cell, add 1 TRX", 15, 5, "1T2R", 1, 0, 0, 182, "1x60W", "", 1, 2, 1, 15, 0, 0),
+    # Rated 40 W/port; typical LTE already ~20 W/PA so GSM often needs LTE to drop.
+    ("SYSDR98", "Typical 20W/PA — no GSM yet", 14, 5, "2T2R", 2, 0, 0, 182, "2x40W", 40, 2, 0, 0, 20, 0, 0),
+    ("SYSDR98", "Typical 20W/PA — add 1×20W GSM", 14, 5, "2T2R", 2, 0, 0, 182, "2x40W", 40, 2, 0, 1, 20, 0, 0),
+    ("SYSDR98", "Typical 20W/PA — add 2×10W GSM", 14, 5, "2T2R", 2, 0, 0, 182, "2x40W", 40, 2, 0, 2, 10, 0, 0),
+    ("SYSDRB5", "Typical 20W/PA L18 — add 1×20W", 15, 20, "2T2R", 2, -3, 1, 152, "2x40W", 40, 2, 0, 1, 20, 0, 0),
+    ("SRSBD02", "Exceptional 40W/PA — add 1×20W GSM", 11, 20, "2T2R", 2, -3, 1, 182, "2x40W", 40, 2, 0, 1, 20, 0, 0),
+    ("SRSBD02", "Exceptional 40W/PA — GSM fills port", 11, 20, "2T2R", 2, -3, 1, 182, "2x40W", 40, 2, 0, 2, 20, 0, 0),
+    ("SYSDR98", "Typical 4T 20W/PA — add 1×20W", 71, 20, "4T4R", 4, -3, 1, 152, "4x40W", 40, 4, 0, 1, 20, 0, 0),
 ]
 
 
@@ -947,12 +971,17 @@ def gl_formula(key: str, c: dict, r: int) -> str:
 # GL_Adjust — primary sheet for LTE-only → GL (GSM power carved from RRU/LTE)
 # --------------------------------------------------------------------------- #
 GL_ADJUST_ROWS = 200
+# RRU Power = current LTE cell Tx (W). Typical 2T = 40 (2×20); exceptional full-port 2T = 80 (2×40).
 GL_ADJUST_EXAMPLES = [
-    # site, cell, lcid, bw, tx, crs, pa, pb, rs_now, rru_w, gsm_w, margin
-    ("Example", "L18 2T full→GL", 11, 20, "2T2R", 2, -3, 1, 182, 80, 40, 0),
-    ("Example", "L18 4T full→GL", 12, 20, "4T4R", 4, -3, 1, 182, 160, 40, 0),
-    ("Example", "L09 2T 5MHz→GL", 14, 5, "2T2R", 2, 0, 0, 182, 40, 20, 0),
-    ("Example", "L21 2T 15MHz→GL", 15, 15, "2T2R", 2, -3, 1, 182, 60, 30, 0),
+    # site, cell, lcid, bw, tx, crs, pa, pb, rs_now, rru_w(current Tx), gsm_w, margin
+    ("SYSDR98", "Typical 20W/PA L09→GL", 14, 5, "2T2R", 2, 0, 0, 182, 40, 10, 0),
+    ("SYSDR98", "Typical 20W/PA L09→GL (20W GSM)", 14, 5, "2T2R", 2, 0, 0, 182, 40, 20, 0),
+    ("SYSDRB5", "Typical 20W/PA L18 20MHz→GL", 15, 20, "2T2R", 2, -3, 1, 152, 40, 10, 0),
+    ("SYSDR98", "Typical 20W/PA L26 4T→GL", 71, 20, "4T4R", 4, -3, 1, 152, 80, 20, 0),
+    ("SRSBD02", "Exceptional 40W/PA L18→GL", 11, 20, "2T2R", 2, -3, 1, 182, 80, 20, 0),
+    ("SRSBD02", "Exceptional 40W/PA L18→GL (40W GSM)", 11, 20, "2T2R", 2, -3, 1, 182, 80, 40, 0),
+    ("KSKTD09", "Exceptional 40W/PA L09→GL", 13, 5, "2T2R", 2, 0, 0, 212, 80, 20, 0),
+    ("BMASG12", "Exceptional 40W/PA L21→GL", 21, 15, "2T2R", 2, -1.77, 1, 182, 80, 20, 0),
 ]
 
 
@@ -984,25 +1013,27 @@ def sheet_gl_adjust(b: Book):
 
     ws.merge_range(
         "A1:L1",
-        "GL_Adjust — LTE-only (full RRU) → GL: carve GSM power from LTE, keep Tx mode",
+        "GL_Adjust — LTE-only → GL: carve GSM from current LTE Tx, keep Tx mode",
         title,
     )
     ws.merge_range(
         "A2:AC2",
-        "Critical blue inputs: J = RRU Power (W) = current full LTE Tx power,  K = GSM Power (W) to assign after GL. "
-        "Tx mode (E) stays the same. New LTE power = RRU − GSM − margin. Then RS / Pa / Pb are recalculated.",
+        "YOUR NETWORK: RRU rated 40 W/port; typical LTE 20 W/PA (2T cell Tx = 40 W). "
+        "Critical inputs: RRU Power = current LTE cell Tx (W), GSM Power (W). "
+        "New LTE = RRU − GSM − margin. Tx mode unchanged. Examples below are real dump cells.",
         note,
     )
-    ws.set_row(1, 32)
+    ws.set_row(1, 36)
 
     # Single-site quick panel (top) — easiest path for the user
+    # Default = typical 2T practice: 40 W cell Tx (2×20), carve 10 W GSM; 20 MHz Pa −3/Pb 1/RS 152
     ws.merge_range("A4:B4", "QUICK CALC (one cell)", b.head("#C00000"))
-    ws.write("A5", "RRU Power (W) = current full LTE Tx", lab)
-    ws.write_number("B5", 80, inp)
-    ws.write("C5", "← critical input", b.fmt(font_color="#C00000", bold=True))
+    ws.write("A5", "RRU Power (W) = current LTE cell Tx", lab)
+    ws.write_number("B5", 40, inp)
+    ws.write("C5", "← CRITICAL  (typical 2T=40; exceptional full-port 2T=80)", b.fmt(font_color="#C00000", bold=True))
     ws.write("A6", "GSM Power (W) to assign", lab)
-    ws.write_number("B6", 40, inp)
-    ws.write("C6", "← critical input", b.fmt(font_color="#C00000", bold=True))
+    ws.write_number("B6", 10, inp)
+    ws.write("C6", "← CRITICAL", b.fmt(font_color="#C00000", bold=True))
     ws.write("A7", "Margin (W)", lab)
     ws.write_number("B7", 0, inp)
     ws.write("A8", "Bandwidth (MHz)", lab)
@@ -1016,9 +1047,12 @@ def sheet_gl_adjust(b: Book):
     ws.write("A12", "Current Pb", lab)
     ws.write_number("B12", 1, inp)
     ws.write("A13", "Current RS (0.1 dBm)", lab)
-    ws.write_number("B13", 182, inp)
+    ws.write_number("B13", 152, inp)
     ws.write("A14", "Local Cell ID (for MML)", lab)
-    ws.write_number("B14", 11, inp)
+    ws.write_number("B14", 15, inp)
+    ws.write("A15", "RRU rated W/port (ref)", lab)
+    ws.write_number("B15", RRU_PORT_W_DEFAULT, inp)
+    ws.write("C15", "hardware ceiling per PA (your network = 40)", b.fmt(font_color="#595959", italic=True))
 
     ws.merge_range("E4:G4", "RESULT", b.head("#548235"))
     ws.write("E5", "New LTE total power (W)", lab)
@@ -1031,6 +1065,17 @@ def sheet_gl_adjust(b: Book):
     )
     ws.write("E7", "New LTE power per PA (W)", lab)
     b.f(ws, "F7", '=IF(ISNUMBER(F6),F5/F6,"")', out)
+    ws.write("G7", "typical target was 20 W/PA", b.fmt(font_color="#595959", italic=True))
+    ws.write("E21", "Current LTE W/PA (before GSM)", lab)
+    b.f(ws, "F21", '=IF(ISNUMBER(F6),B5/F6,"")', calc)
+    ws.write("E22", "vs RRU rated W/port", lab)
+    b.f(
+        ws, "F22",
+        '=IF(OR(NOT(ISNUMBER(F7)),NOT(ISNUMBER(B15))),"",IF(F7+B6/IF(F6=0,1,F6)>B15,"OVER PORT RATING",'
+        'IF(F21>B15,"Current Tx already over rating",IF(ABS(F21-20)<1,"Typical 20 W/PA practice",'
+        'IF(ABS(F21-40)<1,"Exceptional full-port 40 W/PA","Check W/PA")))))',
+        out_txt,
+    )
     ws.write("E8", "N_RB", lab)
     b.f(
         ws, "F8",
@@ -1099,7 +1144,8 @@ def sheet_gl_adjust(b: Book):
     headers = [
         ("A", "Site"), ("B", "Cell"), ("C", "Local\nCell ID"), ("D", "Bandwidth\n(MHz)"),
         ("E", "TxRxMode\n(KEEP)"), ("F", "CRS\nports"), ("G", "Current\nPa"), ("H", "Current\nPb"),
-        ("I", "Current RS\n(0.1 dBm)"), ("J", "RRU Power\n(W) CRITICAL"), ("K", "GSM Power\n(W) CRITICAL"),
+        ("I", "Current RS\n(0.1 dBm)"), ("J", "RRU Power\n= current LTE\nTx (W) CRITICAL"),
+        ("K", "GSM Power\n(W) CRITICAL"),
         ("L", "Margin\n(W)"), ("M", "New LTE\ntotal (W)"), ("N", "TX\nchannels"),
         ("O", "New LTE\nper PA (W)"), ("P", "N_RB"), ("Q", "Pa (dB)"), ("R", "Pb"),
         ("S", "NEW RS\n(0.1 dBm)"), ("T", "RS change\n(dB)"), ("U", "PaPcOff"),
@@ -1107,7 +1153,11 @@ def sheet_gl_adjust(b: Book):
         ("Z", "Opt B fits?"), ("AA", "Proposed action"), ("AB", "MML Option A (lower RS)"),
         ("AC", "MML Option B (keep RS, lower Pa/Pb)"),
     ]
-    ws.merge_range("A23:L23", "INPUTS (blue) — fill RRU Power + GSM Power; keep Tx mode", b.head("#2F75B5"))
+    ws.merge_range(
+        "A23:L23",
+        "INPUTS (blue) — RRU Power = current LTE cell Tx (typical 2T=40); GSM Power; keep Tx mode. Dump examples below.",
+        b.head("#2F75B5"),
+    )
     ws.merge_range("M23:V23", "OUTPUT — new LTE power + RS (Tx mode unchanged)", b.head("#548235"))
     ws.merge_range("W23:AC23", "Option B (keep RS) + MML", b.head("#C55A11"))
     input_cols = set("ABCDEFGHIJKL")
@@ -1250,8 +1300,8 @@ def sheet_gl(b: Book):
     ws.merge_range("A1:Q1", "GL shared PA: LTE power after GSM TRX addition or removal", b.fmt(bold=True, font_size=14, font_color=C_HEAD))
     ws.merge_range(
         "A2:AZ2",
-        "One row per LTE cell on a shared GSM+LTE RRU. Budget per PA port: LTE W per PA + GSM W on the busiest port + "
-        "other carriers + margin ≤ rated W per port. The first rows are examples with assumed RRU and GSM values - replace them.",
+        "YOUR NETWORK: rated 40 W/port. Budget per PA: LTE W/PA + GSM W on busiest port + other + margin ≤ 40. "
+        "Examples use real dump cells (typical 20 W/PA and exceptional 40 W/PA). Replace GSM TRX counts/watts as needed.",
         b.fmt(italic=True, font_color="#595959"),
     )
     ws.merge_range("A4:I4", "LTE cell (as in Cell_Power)", b.head("#2F75B5"))
@@ -1462,11 +1512,13 @@ def network_note(configs) -> str:
         return "No configuration dumps were available when this workbook was built."
     total = sum(count for _k, count in configs)
     return (
-        f"The model was run on all {total:,} cells of ConfigurationData_1 and ConfigurationData_2 "
-        f"({len(configs)} distinct parameter combinations, see Network_Configs). The calculated power per PA falls on "
-        "the standard PA sizes (10, 20, 30, 40, 60, 80 W) for about nine cells in ten, and the 32T massive MIMO cells "
-        "of both regions give the same 78.4 W although one region uses Pa −3 / Pb 1 / RS 6.1 dBm and the other "
-        "Pa 0 / Pb 0 / RS 3.1 dBm."
+        f"Operator practice: RRU 40 W/port; typical LTE 20 W/PA (2T cell = 40 W). "
+        f"Model checked on all {total:,} cells in ConfigurationData_1 and ConfigurationData_2 "
+        f"({len(configs)} distinct combinations — see Network_Configs). "
+        "About 14k cells calculate near 20 W/PA (largest class); ~10k near 40 W/PA (exceptional full-port use, "
+        "especially many L18 20 MHz 2T with Pa −3 / Pb 1 / RS 182). "
+        "Dominant typical pattern: L09 5 MHz 2T2R, Pa 0 / Pb 0 / RS 182 → ~19.8 W/PA (~40 W cell). "
+        "32T massive MIMO cells of both regions give the same 78.4 W (Pa −3 / Pb 1 / RS 6.1 vs Pa 0 / Pb 0 / RS 3.1)."
     )
 
 
