@@ -2,12 +2,25 @@
 
 GL-mode RRU: GSM TRx addition/deletion requires LTE power adjustment. This repo automates Huawei Max Tx mapping from Pa/Pb, RS Power, TX count and RRU per-port power.
 
-## Main deliverable
+## Versioning rule
 
-**`Huawei_LTE_Power_Mapping.xlsx`** — live Excel formulas for:
+**Always use the versioned workbook** (`…_vX.Y.Z.xlsx`).  
+Unversioned names are only a “latest” alias. For production / network changes, open the versioned file and check the **Version** sheet.
+
+| Current | File |
+|---------|------|
+| **v1.0.0** | `Huawei_LTE_Power_Mapping_v1.0.0.xlsx` |
+| latest alias | `Huawei_LTE_Power_Mapping.xlsx` |
+
+Bump `WORKBOOK_VERSION` in `tools/build_power_mapping_workbook.py` on every release.
+
+## Main deliverable (v1.0.0)
+
+**`Huawei_LTE_Power_Mapping_v1.0.0.xlsx`**
 
 | Sheet | Purpose |
 |--------|---------|
+| Version | Version number, build date, changelog |
 | Guide | Model, parameters, GL budget rules |
 | Cell_Power | RS / Pa / Pb → power per PA + cell total |
 | Power_Mapping | LTE W per PA → RS to configure for each Pa/Pb |

@@ -5,7 +5,9 @@ from pathlib import Path
 
 import xlsxwriter
 
-OUT = Path("/workspace/Huawei_LTE_Cell_Power_Calculator.xlsx")
+WORKBOOK_VERSION = "1.0.0"
+OUT = Path(f"/workspace/Huawei_LTE_Cell_Power_Calculator_v{WORKBOOK_VERSION}.xlsx")
+OUT_LATEST = Path("/workspace/Huawei_LTE_Cell_Power_Calculator.xlsx")
 
 SAMPLES = [
     # bw, tx, pa, pb, rs_01dbm, fill
@@ -314,8 +316,24 @@ def build() -> None:
         note,
     )
 
+    ws = wb.get_worksheet_by_name("Power_Calc")
+    ws.write(
+        "N1",
+        f"v{WORKBOOK_VERSION}",
+        wb.add_format({"bold": True, "font_color": "#595959", "align": "right"}),
+    )
+    wb.set_properties(
+        {
+            "title": f"Huawei LTE Cell Power Calculator v{WORKBOOK_VERSION}",
+            "author": "4G-Power-Plan-and-Mapping_Huawei",
+        }
+    )
     wb.close()
-    print(f"Wrote {OUT}")
+    import shutil
+
+    shutil.copy2(OUT, OUT_LATEST)
+    print(f"Wrote {OUT} (v{WORKBOOK_VERSION})")
+    print(f"Also wrote latest alias {OUT_LATEST.name}")
 
 
 if __name__ == "__main__":

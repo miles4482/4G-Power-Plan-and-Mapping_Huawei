@@ -17,14 +17,29 @@ import shutil
 import subprocess
 import tempfile
 from collections import Counter
+from datetime import date
 from pathlib import Path
 
 import xlsxwriter
 from xlsxwriter.utility import xl_col_to_name
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "Huawei_LTE_Power_Mapping.xlsx"
+
+# Always ship a versioned workbook name. Bump WORKBOOK_VERSION on every release.
+WORKBOOK_VERSION = "1.0.0"
+WORKBOOK_DATE = date.today().isoformat()
+OUT = ROOT / f"Huawei_LTE_Power_Mapping_v{WORKBOOK_VERSION}.xlsx"
+OUT_LATEST = ROOT / "Huawei_LTE_Power_Mapping.xlsx"
 DUMPS = [ROOT / "ConfigurationData_1.xlsb", ROOT / "ConfigurationData_2.xlsb"]
+
+CHANGELOG = [
+    (
+        "1.0.0",
+        WORKBOOK_DATE,
+        "Initial expertise-based mapping: Cell_Power, Power_Mapping, RS_Matrix, "
+        "GL_TRX_Addition, Network_Configs, Self_Check (ALL PASS).",
+    ),
+]
 
 BW_TABLE = [
     (1.4, "CELL_BW_N6", 6),
@@ -407,6 +422,11 @@ def sheet_lookup(b: Book):
 # --------------------------------------------------------------------------- #
 GUIDE = [
     ("title", "Huawei LTE power mapping: RS / Pa / Pb ↔ PA power, and GSM+LTE (GL) port budget"),
+    ("h", "Version"),
+    ("kv", "Workbook version", "__VERSION__"),
+    ("kv", "Build date", "__DATE__"),
+    ("kv", "File name", "__FILENAME__"),
+    ("kv", "Rule", "Always use the versioned file (…_vX.Y.Z.xlsx). Do not edit an unversioned copy for production changes."),
     ("h", "What this workbook answers"),
     ("p", "1. How much PA power does an LTE cell use with its present ReferenceSignalPwr, Pa and Pb?  (Cell_Power)"),
     ("p", "2. For a given LTE power per PA port, which RS / Pa / Pb values can be configured?  (Power_Mapping, RS_Matrix)"),
@@ -459,7 +479,50 @@ GUIDE = [
 ]
 
 
-def sheet_guide(b: Book, network_note: str):
+def _guide_text(text: str, network_note: str, filename: str) -> str:
+    return (
+        text.replace("__NETWORK__", network_note)
+        .replace("__VERSION__", WORKBOOK_VERSION)
+        .replace("__DATE__", WORKBOOK_DATE)
+        .replace("__FILENAME__", filename)
+    )
+
+
+def stamp_version(b: Book, ws, cell: str = "Z1") -> None:
+    """Put a visible version stamp on every sheet."""
+    ws.write(
+        cell,
+        f"v{WORKBOOK_VERSION} | {WORKBOOK_DATE}",
+        b.fmt(bold=True, font_color="#595959", align="right"),
+    )
+
+
+def sheet_version(b: Book, filename: str) -> None:
+    ws = b.wb.add_worksheet("Version")
+    ws.set_tab_color("#595959")
+    ws.set_column("A:A", 14)
+    ws.set_column("B:B", 14)
+    ws.set_column("C:C", 100)
+    title = b.fmt(bold=True, font_size=14, font_color=C_HEAD)
+    ws.write("A1", "Workbook version history", title)
+    ws.write("A3", "Current version", b.fmt(bold=True))
+    ws.write("B3", WORKBOOK_VERSION, b.cell(bg=C_OUT, bold=True))
+    ws.write("A4", "Build date", b.fmt(bold=True))
+    ws.write("B4", WORKBOOK_DATE, b.cell(bg=C_OUT))
+    ws.write("A5", "File name", b.fmt(bold=True))
+    ws.write("B5", filename, b.cell(bg=C_OUT, align="left"))
+    ws.write("A7", "Version", b.head())
+    ws.write("B7", "Date", b.head())
+    ws.write("C7", "Changes", b.head())
+    for i, (ver, day, notes) in enumerate(CHANGELOG):
+        r = 8 + i
+        ws.write(f"A{r}", ver, b.cell())
+        ws.write(f"B{r}", day, b.cell())
+        ws.write(f"C{r}", notes, b.cell(align="left"))
+    stamp_version(b, ws, "E1")
+
+
+def sheet_guide(b: Book, network_note: str, filename: str):
     ws = b.wb.add_worksheet("Guide")
     ws.set_tab_color(C_HEAD)
     ws.hide_gridlines(2)
@@ -473,7 +536,7 @@ def sheet_guide(b: Book, network_note: str):
     for item in GUIDE:
         kind = item[0]
         if kind == "title":
-            ws.merge_range(r, 0, r, 1, item[1], title)
+            ws.merge_range(r, 0, r, 1, f"{item[1]}  |  v{WORKBOOK_VERSION}", title)
             ws.set_row(r, 26)
             r += 2
         elif kind == "h":
@@ -482,15 +545,16 @@ def sheet_guide(b: Book, network_note: str):
             ws.set_row(r, 20)
             r += 1
         elif kind == "p":
-            text = network_note if item[1] == "__NETWORK__" else item[1]
+            text = _guide_text(item[1], network_note, filename)
             ws.merge_range(r, 0, r, 1, text, txt)
             ws.set_row(r, 15 * max(1, -(-len(text) // 150)))
             r += 1
         else:
             ws.write(r, 0, item[1], key)
-            ws.write(r, 1, item[2], txt)
+            ws.write(r, 1, _guide_text(item[2], network_note, filename), txt)
             ws.set_row(r, 15 * max(1, -(-len(item[2]) // 120)))
             r += 1
+    stamp_version(b, ws)
 
 
 # --------------------------------------------------------------------------- #
@@ -1103,7 +1167,17 @@ def network_note(configs) -> str:
 
 def build(path: Path, cache: dict | None, configs) -> None:
     b = Book(path, cache)
-    sheet_guide(b, network_note(configs))
+    b.wb.set_properties(
+        {
+            "title": f"Huawei LTE Power Mapping v{WORKBOOK_VERSION}",
+            "subject": "RS / Pa / Pb power mapping and GL TRx budget",
+            "author": "4G-Power-Plan-and-Mapping_Huawei",
+            "comments": f"Version {WORKBOOK_VERSION} built {WORKBOOK_DATE}",
+        }
+    )
+    filename = path.name
+    sheet_version(b, filename)
+    sheet_guide(b, network_note(configs), filename)
     sheet_cell_power(b)
     sheet_power_mapping(b)
     sheet_rs_matrix(b)
@@ -1111,6 +1185,9 @@ def build(path: Path, cache: dict | None, configs) -> None:
     sheet_network(b, configs)
     sheet_self_check(b)
     sheet_lookup(b)
+    for ws in b.wb.worksheets():
+        if ws.get_name() not in ("Guide", "Version"):
+            stamp_version(b, ws)
     b.wb.get_worksheet_by_name("Cell_Power").activate()
     b.wb.close()
 
@@ -1153,20 +1230,38 @@ def recalculate(path: Path) -> dict | None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=OUT,
+        help=f"Versioned output path (default: {OUT.name})",
+    )
     parser.add_argument("--no-recalc", action="store_true", help="Skip the LibreOffice recalculation pass")
+    parser.add_argument(
+        "--no-latest-copy",
+        action="store_true",
+        help="Do not also write Huawei_LTE_Power_Mapping.xlsx as a latest alias",
+    )
     args = parser.parse_args()
 
+    out: Path = args.out
+    if "v" not in out.stem.lower():
+        # Always force a version suffix so unversioned names are never the only artifact.
+        out = out.with_name(f"{out.stem}_v{WORKBOOK_VERSION}{out.suffix}")
+
     configs = load_network_configs()
-    build(args.out, None, configs)
+    build(out, None, configs)
     if not args.no_recalc:
-        cache = recalculate(args.out)
+        cache = recalculate(out)
         if cache is None:
             print("LibreOffice not found: values will be calculated when the file is opened in Excel.")
         else:
-            build(args.out, cache, configs)
+            build(out, cache, configs)
             print(f"Stored {len(cache):,} calculated values")
-    print(f"Wrote {args.out} ({len(configs)} network combinations)")
+    if not args.no_latest_copy:
+        shutil.copy2(out, OUT_LATEST)
+        print(f"Also wrote latest alias {OUT_LATEST.name}")
+    print(f"Wrote {out} (v{WORKBOOK_VERSION}, {len(configs)} network combinations)")
     return 0
 
 
