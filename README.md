@@ -1,12 +1,36 @@
 # 4G-Power-Plan-and-Mapping_Huawei
-Target:
-Our Network RRU working with GL mode. So, TRx addition and deletion required, power adjustment from LTE side. We are going for Trx addition. So Need LTE power adjustment for our network.
-I want power calculations excel automations .
 
-Disclaimer: Huawei Max Tx power calculations required Pa/Pb, Rs Power, How many T (1T/2T,4T,32T & etc), Hardware/RRU power per port
-If RRU shared GSM and LTE both, then GSM TRx Power also required
+GL-mode RRU: GSM TRx addition/deletion requires LTE power adjustment. This repo automates Huawei Max Tx mapping from Pa/Pb, RS Power, TX count and RRU per-port power.
 
+## Main deliverable
 
-## Power calculator
+**`Huawei_LTE_Power_Mapping.xlsx`** — live Excel formulas for:
 
-`Huawei_LTE_Cell_Power_Calculator.xlsx` — Inputs (BW, Tx, Pa, Pb, RS) → formulas → CELL TOTAL / Per PA. Rebuild with `python3 tools/build_cell_power_calculator.py`.
+| Sheet | Purpose |
+|--------|---------|
+| Guide | Model, parameters, GL budget rules |
+| Cell_Power | RS / Pa / Pb → power per PA + cell total |
+| Power_Mapping | LTE W per PA → RS to configure for each Pa/Pb |
+| RS_Matrix | Ready RS table by PA power × bandwidth |
+| GL_TRX_Addition | Shared PA budget when GSM TRXs are added/removed |
+| Network_Configs | Distinct dump combinations + calculated power |
+| Self_Check | Reference cases (must show ALL PASS) |
+| Lookup | BW / Pb / Pa tables, RRU catalogue |
+
+Rebuild:
+
+```bash
+pip install -r requirements.txt
+python3 tools/build_power_mapping_workbook.py
+```
+
+## Inputs needed for live GL changes
+
+1. RRU model → rated W **per TX port** (edit Lookup catalogue)
+2. Cell ↔ RRU / port mapping
+3. GSM TRX count and power on the shared PA
+4. Planned TRx addition / removal list
+
+## Source dumps
+
+`ConfigurationData_1.xlsb` / `ConfigurationData_2.xlsb` — LTE CELL + PDSCHCFG + CELLDLPCPDSCHPA.
