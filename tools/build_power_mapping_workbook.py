@@ -26,7 +26,7 @@ from xlsxwriter.utility import xl_col_to_name
 ROOT = Path(__file__).resolve().parents[1]
 
 # Always ship a versioned workbook name. Bump WORKBOOK_VERSION on every release.
-WORKBOOK_VERSION = "1.3.0"
+WORKBOOK_VERSION = "1.4.0"
 WORKBOOK_DATE = date.today().isoformat()
 OUT = ROOT / f"Huawei_LTE_Power_Mapping_v{WORKBOOK_VERSION}.xlsx"
 OUT_LATEST = ROOT / "Huawei_LTE_Power_Mapping.xlsx"
@@ -38,8 +38,14 @@ LTE_W_PER_PA_TYPICAL = 20
 
 CHANGELOG = [
     (
-        "1.3.0",
+        "1.4.0",
         WORKBOOK_DATE,
+        "AI decision engine: when LTE must reduce, first check Pa/Pb scope with RS unchanged; "
+        "apply Pa/Pb if in scope; only then fall back to RS change.",
+    ),
+    (
+        "1.3.0",
+        "2026-12-01",
         "GL_Adjust: only GSM Power is the user input. Current LTE Tx is calculated from already-given "
         "BW / Tx / Pa / Pb / RS; new LTE = current − GSM. Tx mode kept.",
     ),
@@ -458,14 +464,19 @@ GUIDE = [
     ("p", "LTE-only cell today. You enable GL and assign GSM TRX power. You only enter GSM Power; current LTE Tx is calculated from the cell’s already-given BW / Tx / Pa / Pb / RS. Tx mode stays the same."),
     ("kv", "Only input — GSM Power (W)", "Power you will assign to GSM after GL."),
     ("kv", "Already given", "Bandwidth, TxRxMode, CRS, Pa, Pb, ReferenceSignalPwr — used to calculate current LTE power."),
-    ("kv", "Result", "Current LTE (from params) − GSM Power = new LTE power. Then NEW RS / Pa / Pb for the same Tx mode."),
+    ("kv", "Result", "Current LTE (from params) − GSM Power = new LTE power. AI then chooses Pa/Pb or RS."),
+    ("h", "AI decision policy (mandatory order)"),
+    ("p", "When new LTE power is lower than today’s Tx, do NOT jump to RS. The engine evaluates scope in this order:"),
+    ("kv", "STEP 1 — Pa/Pb (RS unchanged)", "Check if a lower efficient Pa/Pb ladder step fits the new LTE W/PA at the SAME ReferenceSignalPwr. If yes → change Pa & Pb only (protects RSRP)."),
+    ("kv", "STEP 2 — RS (only if STEP 1 impossible)", "If no lower Pa/Pb fits (already at ladder bottom, or still over budget) → lower ReferenceSignalPwr, keep current Pa/Pb."),
+    ("kv", "No change", "If current RS/Pa/Pb already fit the new LTE budget → do nothing."),
     ("h", "What this workbook answers"),
-    ("p", "1. LTE-only → GL: enter GSM Power only → new LTE RS/Pa/Pb (GL_Adjust)."),
+    ("p", "1. LTE-only → GL: enter GSM Power only → AI decides Pa/Pb first, else RS (GL_Adjust)."),
     ("p", "2. How much PA power does an LTE cell use with its present ReferenceSignalPwr, Pa and Pb?  (Cell_Power)"),
     ("p", "3. For a given LTE power per PA port, which RS / Pa / Pb values can be configured?  (Power_Mapping, RS_Matrix)"),
     ("p", "4. Detailed per-port GSM TRX count budget (GL_TRX_Addition)."),
     ("h", "Sheets"),
-    ("kv", "GL_Adjust", "PRIMARY. Only GSM Power is input. Current LTE from BW/Tx/Pa/Pb/RS. Keeps Tx mode. Dump-backed examples."),
+    ("kv", "GL_Adjust", "PRIMARY. GSM Power only. AI: Pa/Pb scope first (RS fixed), else RS. Dump-backed examples."),
     ("kv", "Cell_Power", "Forward calculation. First rows are real cells from your ConfigurationData dumps (typical 20 W/PA + exceptional ~40 W/PA)."),
     ("kv", "Power_Mapping", "Inverse calculation: enter LTE W per PA port (default 20), bandwidth and TX mode; get RS for every Pa/Pb."),
     ("kv", "RS_Matrix", "Ready table: RS power by PA power and bandwidth for the eight efficient Pa/Pb pairs."),
@@ -499,7 +510,7 @@ GUIDE = [
     ("h", "GL port budget"),
     ("p", "The limit applies to each PA port, not to the RRU total:   LTE W per PA + GSM W on that port + other carriers on that port + margin ≤ rated W per port (40 W)."),
     ("p", "GSM TRXs are counted on the busiest port: ROUNDUP(TRX count ÷ ports carrying GSM). If a TRX transmits on both ports (transmit diversity, PBT), enter 1 port and the TRX power per port."),
-    ("p", "Option A lowers ReferenceSignalPwr and keeps Pa/Pb. Option B keeps ReferenceSignalPwr and moves Pa/Pb down the ladder. The sheet proposes B when a ladder step fits, otherwise A. Choosing between them is an RF policy decision."),
+    ("p", "AI policy: STEP 1 = Option B (keep RS, lower Pa/Pb) when a ladder step is in scope. STEP 2 = Option A (lower RS, keep Pa/Pb) only when Pa/Pb cannot absorb the cut. The sheet’s AI Decision / preferred MML always follows this order."),
     ("h", "Checked against your network"),
     ("p", "__NETWORK__"),
     ("h", "Not modelled - check these before applying a change"),
@@ -881,7 +892,7 @@ GL_EXT = [
     ("pbnew", "B: Pb", "0", 6, "#C55A11", C_OUT),
     ("lteB", "B: LTE per PA\nafter (W)", "0.00", 12, "#C55A11", C_OUT),
     ("dpdsch", "B: PDSCH\nchange (dB)", "0.00", 11, "#C55A11", C_OUT),
-    ("suggest", "Proposed action", None, 40, "#548235", C_OUT),
+    ("suggest", "AI Decision\n(Pa/Pb first → else RS)", None, 48, "#C00000", C_OUT),
     ("mmlA", "MML for option A", None, 58, "#404040", "#FFFFFF"),
     ("mmlB", "MML for option B", None, 95, "#404040", "#FFFFFF"),
 ]
@@ -955,19 +966,22 @@ def gl_formula(key: str, c: dict, r: int) -> str:
             f'INDEX(PB_RATIO_2P,{x("pbnew")}+1))),"")'
         ),
         "dpdsch": f'=IF(ISNUMBER({x("panew")}),{x("panew")}-{x("pa")},"")',
+        # AI: Pa/Pb in scope only if a STRICTLY lower ladder Pa fits at unchanged RS
         "suggest": (
-            f'=IF({reduce_},IF(ISNUMBER({x("panew")}),"B: keep RS, set "&{x("paenum")}&" / Pb "&{x("pbnew")},'
-            f'"A: set ReferenceSignalPwr "&{x("rsnew")}),'
+            f'=IF({reduce_},IF(AND(ISNUMBER({x("panew")}),{x("panew")}<{x("pa")}),'
+            f'"AI STEP1: keep RS, change Pa/Pb → "&{x("paenum")}&" / Pb "&{x("pbnew")},'
+            f'"AI STEP2: Pa/Pb out of scope → set ReferenceSignalPwr "&{x("rsnew")}),'
             f'IF({x("status")}="NO ROOM FOR LTE","Lower GSM TRX power or count, or use a higher-power RRU",'
-            f'IF({x("status")}="OK - no change","No LTE change needed",{x("status")})))'
+            f'IF({x("status")}="OK - no change","AI: no LTE change needed",{x("status")})))'
         ),
         "mmlA": (
-            f'=IF(AND({reduce_},{x("lcid")}<>""),"MOD PDSCHCFG:LocalCellId="&{x("lcid")}&'
-            f'",ReferenceSignalPwr="&{x("rsnew")}&";","")'
+            f'=IF(AND({reduce_},OR(NOT(ISNUMBER({x("panew")})),{x("panew")}>={x("pa")}),{x("lcid")}<>""),'
+            f'"MOD PDSCHCFG:LocalCellId="&{x("lcid")}&",ReferenceSignalPwr="&{x("rsnew")}&";","")'
         ),
         "mmlB": (
-            f'=IF(AND(ISNUMBER({x("panew")}),{x("lcid")}<>""),"MOD CELLDLPCPDSCHPA:LocalCellId="&{x("lcid")}&'
-            f'",PaPcOff="&{x("paenum")}&"; MOD PDSCHCFG:LocalCellId="&{x("lcid")}&",Pb="&{x("pbnew")}&";","")'
+            f'=IF(AND({reduce_},ISNUMBER({x("panew")}),{x("panew")}<{x("pa")},{x("lcid")}<>""),'
+            f'"MOD CELLDLPCPDSCHPA:LocalCellId="&{x("lcid")}&",PaPcOff="&{x("paenum")}&'
+            f'"; MOD PDSCHCFG:LocalCellId="&{x("lcid")}&",Pb="&{x("pbnew")}&";","")'
         ),
     }
     return f[key]
@@ -1012,7 +1026,7 @@ def sheet_gl_adjust(b: Book):
         "A": 14, "B": 22, "C": 8, "D": 10, "E": 10, "F": 9, "G": 10, "H": 6, "I": 12,
         "J": 12, "K": 9, "L": 12, "M": 12, "N": 12, "O": 10, "P": 12, "Q": 8, "R": 10,
         "S": 6, "T": 12, "U": 10, "V": 12, "W": 14, "X": 10, "Y": 12, "Z": 10,
-        "AA": 12, "AB": 36, "AC": 55, "AD": 90,
+        "AA": 14, "AB": 48, "AC": 70, "AD": 55,
     }
     for col, w in widths.items():
         ws.set_column(f"{col}:{col}", w)
@@ -1024,9 +1038,9 @@ def sheet_gl_adjust(b: Book):
     )
     ws.merge_range(
         "A2:AD2",
-        "YOU ENTER: GSM Power (W). Current LTE Tx is calculated from Bandwidth / TxRxMode / Pa / Pb / RS "
-        "(already given). New LTE = Current LTE − GSM − margin. RRU rated 40 W/port (ref). "
-        "Typical LTE ≈ 20 W/PA. Dump examples below.",
+        "YOU ENTER: GSM Power (W). Current LTE is calculated from BW / Tx / Pa / Pb / RS. "
+        "AI policy: STEP1 = change Pa/Pb keeping RS if in scope; STEP2 = change RS only if Pa/Pb cannot. "
+        "RRU rated 40 W/port. Typical LTE ≈ 20 W/PA. Dump examples below.",
         note,
     )
     ws.set_row(1, 36)
@@ -1117,38 +1131,62 @@ def sheet_gl_adjust(b: Book):
     b.f(ws, "F17", '=IFERROR(INDEX(PA_ENUM,MATCH(F7,PA_DB,0)),"")', out_txt)
     ws.write("E18", "Keep Tx mode", lab)
     b.f(ws, "F18", "=B8", out_txt)
-    ws.write("E19", "Option A MML (lower RS, keep Pa/Pb)", lab)
+    # STEP1 candidate: lower Pa/Pb at UNCHANGED RS
+    ws.write("E19", "STEP1 Pa candidate (RS unchanged)", lab)
     b.f(
         ws, "F19",
-        '=IF(ISNUMBER(F15),"MOD PDSCHCFG:LocalCellId="&B13&",ReferenceSignalPwr="&F15&";","")',
-        out_txt,
-    )
-    ws.write("E20", "Option B — keep RS, lower Pa/Pb if fits", lab)
-    b.f(
-        ws, "F20",
         '=IF(OR(NOT(ISNUMBER(F14)),F14<=0,NOT(ISNUMBER(F7))),"",IFERROR(INDEX(LAD_PA,MATCH(MIN(F7,'
         '10*LOG10(F14*1000/(12*F6*10^(B12/100))))+0.000001,LAD_PA,1)),"n/a"))',
         out,
     )
-    ws.write("E21", "Option B PaPcOff / Pb", lab)
+    ws.write("E20", "STEP1 PaPcOff / Pb", lab)
     b.f(
-        ws, "F21",
-        '=IF(ISNUMBER(F20),INDEX(LAD_ENUM,MATCH(F20,LAD_PA,0))&" / Pb "&INDEX(LAD_PB,MATCH(F20,LAD_PA,0)),"")',
+        ws, "F20",
+        '=IF(ISNUMBER(F19),INDEX(LAD_ENUM,MATCH(F19,LAD_PA,0))&" / Pb "&INDEX(LAD_PB,MATCH(F19,LAD_PA,0)),"")',
         out_txt,
     )
-    ws.write("E22", "Status", lab)
+    ws.write("E21", "Pa/Pb in scope? (RS fixed)", lab)
     b.f(
-        ws, "F22",
+        ws, "F21",
+        '=IF(OR(NOT(ISNUMBER(F12)),F13<=0),"",IF(OR(NOT(ISNUMBER(F15)),F15>=B12),"Not needed — current RS already fits",'
+        'IF(AND(ISNUMBER(F19),F19<F7),"YES — change Pa/Pb, keep RS","NO — Pa/Pb cannot absorb cut")))',
+        out_txt,
+    )
+    ws.merge_range("E22:G22", "AI DECISION (Pa/Pb first, then RS)", b.head("#C00000"))
+    ws.write("E23", "AI Decision", lab)
+    b.f(
+        ws, "F23",
         '=IF(NOT(ISNUMBER(F12)),"Check cell params",'
         'IF(F13<=0,"NO ROOM FOR LTE — reduce GSM Power",'
         'IF(AND(ISNUMBER(F14),ISNUMBER(B14),F14>B14),"New LTE W/PA exceeds RRU rating",'
-        'IF(ISNUMBER(F15),IF(F15<B12,"REDUCE LTE RS by "&TEXT(B12/10-F15/10,"0.0")&" dB",'
-        '"LTE power OK at current RS"),F15))))',
+        'IF(OR(NOT(ISNUMBER(F15)),F15>=B12),"AI: no LTE change needed",'
+        'IF(AND(ISNUMBER(F19),F19<F7),'
+        '"AI STEP1: keep RS "&B12&", set "&F20,'
+        '"AI STEP2: Pa/Pb out of scope → set ReferenceSignalPwr "&F15))))',
         out_txt,
     )
-    ws.write("E23", "Practice check", lab)
+    ws.write("E24", "AI preferred MML", lab)
     b.f(
-        ws, "F23",
+        ws, "F24",
+        '=IF(AND(ISNUMBER(F19),F19<F7,ISNUMBER(F15),F15<B12),'
+        '"MOD CELLDLPCPDSCHPA:LocalCellId="&B13&",PaPcOff="&INDEX(LAD_ENUM,MATCH(F19,LAD_PA,0))&'
+        '"; MOD PDSCHCFG:LocalCellId="&B13&",Pb="&INDEX(LAD_PB,MATCH(F19,LAD_PA,0))&";",'
+        'IF(AND(ISNUMBER(F15),F15<B12),'
+        '"MOD PDSCHCFG:LocalCellId="&B13&",ReferenceSignalPwr="&F15&";",""))',
+        out_txt,
+    )
+    ws.write("E25", "Fallback MML (RS) — only if STEP1 fails", lab)
+    b.f(
+        ws, "F25",
+        '=IF(OR(NOT(ISNUMBER(F15)),F15>=B12),"",'
+        'IF(AND(ISNUMBER(F19),F19<F7),"(not used — STEP1 wins) '
+        'MOD PDSCHCFG:LocalCellId="&B13&",ReferenceSignalPwr="&F15&";",'
+        '"MOD PDSCHCFG:LocalCellId="&B13&",ReferenceSignalPwr="&F15&";"))',
+        out_txt,
+    )
+    ws.write("E26", "Practice check", lab)
+    b.f(
+        ws, "F26",
         '=IF(NOT(ISNUMBER(F11)),"",IF(ABS(F11-20)<1.5,"Typical ~20 W/PA",'
         'IF(ABS(F11-40)<2,"Exceptional ~40 W/PA (full port)","Other W/PA")))',
         out_txt,
@@ -1162,22 +1200,32 @@ def sheet_gl_adjust(b: Book):
         ("L", "Current LTE\ntotal (W) CALC"), ("M", "Current LTE\nW/PA CALC"),
         ("N", "New LTE\ntotal (W)"), ("O", "TX\nchannels"), ("P", "New LTE\nper PA (W)"),
         ("Q", "N_RB"), ("R", "Pa (dB)"), ("S", "Pb"),
-        ("T", "NEW RS\n(0.1 dBm)"), ("U", "RS change\n(dB)"), ("V", "PaPcOff"),
-        ("W", "Status"), ("X", "Opt B Pa"), ("Y", "Opt B PaPcOff"), ("Z", "Opt B Pb"),
-        ("AA", "Opt B fits?"), ("AB", "Proposed action"), ("AC", "MML Option A (lower RS)"),
-        ("AD", "MML Option B (keep RS, lower Pa/Pb)"),
+        ("T", "STEP2 NEW RS\n(0.1 dBm)"), ("U", "RS change\n(dB)"), ("V", "PaPcOff\n(current)"),
+        ("W", "Need reduce?"), ("X", "STEP1 Pa"), ("Y", "STEP1 PaPcOff"), ("Z", "STEP1 Pb"),
+        ("AA", "Pa/Pb in\nscope?"), ("AB", "AI Decision\n(Pa/Pb first → else RS)"),
+        ("AC", "AI preferred MML"), ("AD", "Fallback MML (RS only)"),
     ]
     ws.merge_range(
-        "A25:K25",
+        "A28:K28",
         "INPUTS — blue = cell params (already given) + GSM Power (ONLY power input). Dump examples below.",
         b.head("#2F75B5"),
     )
-    ws.merge_range("L25:W25", "OUTPUT — current LTE calculated, then new LTE + RS (Tx mode unchanged)", b.head("#548235"))
-    ws.merge_range("X25:AD25", "Option B (keep RS) + MML", b.head("#C55A11"))
+    ws.merge_range(
+        "L28:W28",
+        "CALC — current LTE from params; new LTE = current − GSM. Tx mode unchanged.",
+        b.head("#548235"),
+    )
+    ws.merge_range(
+        "X28:AD28",
+        "AI ENGINE — STEP1 Pa/Pb (RS unchanged) if in scope; else STEP2 RS",
+        b.head("#C00000"),
+    )
     input_cols = set("ABCDEFGHIJK")
     result_cols = set("LMNOPQRSTUVW")
     for letter, text in headers:
         if letter == "J":
+            colour = "#C00000"
+        elif letter in ("AB", "AC"):
             colour = "#C00000"
         elif letter in input_cols:
             colour = "#2F75B5"
@@ -1185,11 +1233,11 @@ def sheet_gl_adjust(b: Book):
             colour = "#548235"
         else:
             colour = "#C55A11"
-        ws.write(f"{letter}26", text, b.head(colour))
-    ws.set_row(25, 40)
+        ws.write(f"{letter}29", text, b.head(colour))
+    ws.set_row(28, 40)
 
     for i in range(GL_ADJUST_ROWS):
-        r = 27 + i
+        r = 30 + i
         if i < len(GL_ADJUST_EXAMPLES):
             write_input_cells(b, ws, r, GL_ADJUST_EXAMPLES[i], list("ABCDEFGHIJK"))
         else:
@@ -1234,6 +1282,7 @@ def sheet_gl_adjust(b: Book):
             out,
         )
         b.f(ws, f"P{r}", f'={guard},IF(AND(ISNUMBER(N{r}),ISNUMBER(O{r}),O{r}>0),N{r}/O{r},""))', out)
+        # STEP2 candidate RS (only used if Pa/Pb out of scope)
         b.f(
             ws, f"T{r}",
             f'={guard},IF(OR(NOT(ISNUMBER(P{r})),P{r}<=0,NOT(ISNUMBER(Q{r})),NOT(ISNUMBER(R{r}))),"NO ROOM",'
@@ -1245,9 +1294,10 @@ def sheet_gl_adjust(b: Book):
         b.f(
             ws, f"W{r}",
             f'={guard},IF(N{r}<=0,"NO ROOM FOR LTE",'
-            f'IF(ISNUMBER(T{r}),IF(T{r}<I{r},"REDUCE RS","OK"),T{r})))',
+            f'IF(ISNUMBER(T{r}),IF(T{r}<I{r},"NEED REDUCE","OK"),T{r})))',
             out_txt,
         )
+        # STEP1: Pa/Pb at unchanged RS
         b.f(
             ws, f"X{r}",
             f'={guard},IF(OR(NOT(ISNUMBER(P{r})),P{r}<=0,NOT(ISNUMBER(R{r}))),"",IFERROR(INDEX(LAD_PA,MATCH(MIN(R{r},'
@@ -1258,47 +1308,75 @@ def sheet_gl_adjust(b: Book):
         b.f(ws, f"Z{r}", f'=IF(ISNUMBER(X{r}),INDEX(LAD_PB,MATCH(X{r},LAD_PA,0)),"")', calc0)
         b.f(
             ws, f"AA{r}",
-            f'=IF(ISNUMBER(X{r}),IF(X{r}<R{r},"Yes — lower Pa","Same Pa"),"")',
+            f'=IF(W{r}="","",IF(W{r}="OK","Not needed",'
+            f'IF(AND(ISNUMBER(X{r}),X{r}<R{r}),"YES — STEP1",'
+            f'IF(W{r}="NEED REDUCE","NO — go STEP2",""))))',
             norm,
         )
         b.f(
             ws, f"AB{r}",
             f'=IF(W{r}="","",IF(W{r}="NO ROOM FOR LTE","Reduce GSM Power",'
-            f'IF(W{r}="OK","No LTE change needed",'
-            f'IF(AND(ISNUMBER(X{r}),X{r}<R{r}),"B: keep RS, set "&Y{r}&" / Pb "&Z{r},'
-            f'"A: set ReferenceSignalPwr "&T{r}))))',
+            f'IF(W{r}="OK","AI: no LTE change needed",'
+            f'IF(AND(ISNUMBER(X{r}),X{r}<R{r}),'
+            f'"AI STEP1: keep RS "&I{r}&", set "&Y{r}&" / Pb "&Z{r},'
+            f'"AI STEP2: Pa/Pb out of scope → set ReferenceSignalPwr "&T{r}))))',
             out_txt,
         )
+        # Preferred MML follows AI order
         b.f(
             ws, f"AC{r}",
-            f'=IF(AND(ISNUMBER(T{r}),C{r}<>""),"MOD PDSCHCFG:LocalCellId="&C{r}&'
-            f'",ReferenceSignalPwr="&T{r}&";","")',
-            b.cell(bg="#FFFFFF", align="left"),
+            f'=IF(AND(ISNUMBER(X{r}),X{r}<R{r},C{r}<>"",W{r}="NEED REDUCE"),'
+            f'"MOD CELLDLPCPDSCHPA:LocalCellId="&C{r}&",PaPcOff="&Y{r}&'
+            f'"; MOD PDSCHCFG:LocalCellId="&C{r}&",Pb="&Z{r}&";",'
+            f'IF(AND(ISNUMBER(T{r}),T{r}<I{r},C{r}<>"",W{r}="NEED REDUCE"),'
+            f'"MOD PDSCHCFG:LocalCellId="&C{r}&",ReferenceSignalPwr="&T{r}&";",""))',
+            b.cell(bg="#E2EFDA", align="left", bold=True),
         )
         b.f(
             ws, f"AD{r}",
-            f'=IF(AND(ISNUMBER(X{r}),X{r}<R{r},C{r}<>""),"MOD CELLDLPCPDSCHPA:LocalCellId="&C{r}&'
-            f'",PaPcOff="&Y{r}&"; MOD PDSCHCFG:LocalCellId="&C{r}&",Pb="&Z{r}&";","")',
+            f'=IF(OR(W{r}<>"NEED REDUCE",AND(ISNUMBER(X{r}),X{r}<R{r})),"",'
+            f'IF(AND(ISNUMBER(T{r}),C{r}<>""),"MOD PDSCHCFG:LocalCellId="&C{r}&'
+            f'",ReferenceSignalPwr="&T{r}&";",""))',
             b.cell(bg="#FFFFFF", align="left"),
         )
 
-    last = 26 + GL_ADJUST_ROWS
-    ws.freeze_panes(26, 3)
-    ws.autofilter(f"A26:AD{last}")
+    last = 29 + GL_ADJUST_ROWS
+    ws.freeze_panes(29, 3)
+    ws.autofilter(f"A29:AD{last}")
     ws.conditional_format(
-        f"W27:W{last}",
-        {"type": "text", "criteria": "containing", "value": "REDUCE",
+        f"W30:W{last}",
+        {"type": "text", "criteria": "containing", "value": "NEED",
          "format": b.fmt(bg_color="#FFEB9C", font_color="#7F6000")},
     )
     ws.conditional_format(
-        f"W27:W{last}",
+        f"W30:W{last}",
         {"type": "text", "criteria": "containing", "value": "NO ROOM",
          "format": b.fmt(bg_color="#FFC7CE", font_color="#9C0006")},
     )
     ws.conditional_format(
-        f"W27:W{last}",
+        f"W30:W{last}",
         {"type": "cell", "criteria": "==", "value": '"OK"',
          "format": b.fmt(bg_color="#C6EFCE", font_color="#006100")},
+    )
+    ws.conditional_format(
+        f"AA30:AA{last}",
+        {"type": "text", "criteria": "containing", "value": "YES",
+         "format": b.fmt(bg_color="#C6EFCE", font_color="#006100")},
+    )
+    ws.conditional_format(
+        f"AA30:AA{last}",
+        {"type": "text", "criteria": "containing", "value": "NO",
+         "format": b.fmt(bg_color="#FFEB9C", font_color="#7F6000")},
+    )
+    ws.conditional_format(
+        f"AB30:AB{last}",
+        {"type": "text", "criteria": "containing", "value": "STEP1",
+         "format": b.fmt(bg_color="#C6EFCE", font_color="#006100")},
+    )
+    ws.conditional_format(
+        f"AB30:AB{last}",
+        {"type": "text", "criteria": "containing", "value": "STEP2",
+         "format": b.fmt(bg_color="#FFEB9C", font_color="#7F6000")},
     )
 
 
@@ -1333,8 +1411,9 @@ def sheet_gl(b: Book):
     group_titles = {
         "#BF8F00": "Port budget",
         "#548235": "Result",
-        "#7030A0": "Option A: lower RS, keep Pa/Pb",
-        "#C55A11": "Option B: keep RS, lower Pa/Pb",
+        "#7030A0": "STEP2 fallback: lower RS",
+        "#C55A11": "STEP1: keep RS, lower Pa/Pb",
+        "#C00000": "AI Decision (Pa/Pb first → else RS)",
         "#404040": "MML (review before use)",
     }
     run_start, run_colour = 0, GL_EXT[0][4]
